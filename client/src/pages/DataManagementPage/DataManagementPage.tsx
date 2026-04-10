@@ -321,17 +321,28 @@ const DataManagementPage = () => {
 
     setImporting(true);
     try {
+      logger.debug('开始导入', {
+        importRecordId: validationResult.importRecordId,
+        type: uploadType,
+        rowCount: parsedRows.length,
+      });
       const result = await confirmImport({
         importRecordId: validationResult.importRecordId,
         type: uploadType,
         rows: parsedRows,
       });
+      logger.debug('导入成功', result);
       setImportResult(result);
       setShowConfirmDialog(false);
       setShowResultDialog(true);
       fetchRecords();
     } catch (err) {
-      logger.error('导入失败', err);
+      logger.error('导入失败', {
+        error: err instanceof Error ? err.message : String(err),
+        importRecordId: validationResult?.importRecordId,
+        rowCount: parsedRows.length,
+      });
+      throw err;
     } finally {
       setImporting(false);
     }

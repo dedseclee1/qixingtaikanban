@@ -256,6 +256,9 @@ export class DataService {
     type: ImportType,
     rows: Record<string, unknown>[]
   ): Promise<UploadConfirmResponse> {
+    this.logger.log(
+      `开始导入确认: type=${type}, importRecordId=${importRecordId}, rows=${rows.length}`
+    );
     let successCount = 0;
     let failedCount = 0;
     let ambiguityCount = 0;
@@ -359,17 +362,27 @@ export class DataService {
       }
     }
 
-    await this.db
-      .update(importRecord)
-      .set({
-        status: 'success',
-        totalCount: rows.length,
-        successCount,
-        failedCount,
-        skippedCount: 0,
-        ambiguityCount,
-      })
-      .where(eq(importRecord.id, importRecordId));
+    try {
+      this.logger.log(
+        `更新导入记录: importRecordId=${importRecordId}, successCount=${successCount}, failedCount=${failedCount}`
+      );
+      await this.db
+        .update(importRecord)
+        .set({
+          status: 'success',
+          totalCount: rows.length,
+          successCount,
+          failedCount,
+          skippedCount: 0,
+          ambiguityCount,
+        })
+        .where(eq(importRecord.id, importRecordId));
+    } catch (updateErr) {
+      this.logger.error(
+        `更新导入记录失败: importRecordId=${importRecordId}, error=${updateErr instanceof Error ? updateErr.stack : String(updateErr)}`
+      );
+      throw updateErr;
+    }
 
     return {
       success: failedCount === 0,
