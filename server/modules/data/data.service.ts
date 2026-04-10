@@ -11,7 +11,9 @@ import {
   rawAttendance,
   importRecord,
   ambiguitySplitResult,
+  unitSummary,
 } from '@server/database/schema';
+import { PRODUCTION_UNITS } from '@server/common/constants/production-units';
 import type {
   UploadValidateResponse,
   UploadConfirmResponse,
@@ -363,9 +365,20 @@ export class DataService {
         const reportRows = rows.map((row) => {
           const productCode = (row.product_code as string) || '';
           const mappingStatus = productCode ? 'success' : 'failed';
+          
+          // 解析报工时间
+          let reportTime: Date | null = null;
+          if (row.report_time) {
+            const parsedDate = new Date(String(row.report_time));
+            if (!isNaN(parsedDate.getTime())) {
+              reportTime = parsedDate;
+            }
+          }
+          
           return {
             importBatchId: importRecordId,
             reportNo: (row.report_no as string) || null,
+            reportTime,
             productCode,
             productName: (row.product_name as string) || null,
             processName: (row.process_name as string) || null,
@@ -427,7 +440,7 @@ export class DataService {
       }
     }
 
-    // 只在最后一批或单批导入时更新导入记录统计
+    // 只在最后一批或单批导入时更新导入记录统计并触发数据汇总
     const shouldUpdateRecord = isLastBatch !== false;
 
     if (shouldUpdateRecord) {
@@ -446,6 +459,11 @@ export class DataService {
             ambiguityCount,
           })
           .where(eq(importRecord.id, importRecordId));
+        
+        // 数据导入完成后，触发数据汇总
+        if (type === 'report' || type === 'attendance') {
+          await this.summarizeData(type, importRecordId);
+        }
       } catch (updateErr) {
         this.logger.error(
           `更新导入记录失败: importRecordId=${importRecordId}, error=${updateErr instanceof Error ? updateErr.stack : String(updateErr)}`
@@ -501,5 +519,211 @@ export class DataService {
       })),
       total: countResult[0].count,
     };
+  }
+
+  async summarizeData(type: ImportType, importBatchId: string): Promise<void> {
+    this.logger.log(`开始数据汇总: type=${type}, batchId=${importBatchId}`);
+
+    try {
+      if (type === 'report') {
+        await this.summarizeReportData(importBatchId);
+      } else if (type === 'attendance') {
+        await this.summarizeAttendanceData(importBatchId);
+      }
+    } catch (err) {
+      this.logger.error(
+        `数据汇总失败: type=${type}, error=${err instanceof Error ? err.stack : String(err)}`
+      );
+    }
+  }
+
+  private async summarizeReportData(importBatchId: string): Promise<void> {
+    const records = await this.db
+      .select({
+        reportTime: rawReport.reportTime,
+        stationCode: rawReport.stationCode,
+        processName: rawReport.processName,
+        qualifiedQuantity: rawReport.qualifiedQuantity,
+        productCode: rawReport.productCode,
+        productName: rawReport.productName,
+        mappingStatus: rawReport.mappingStatus,
+      })
+      .from(rawReport)
+      .where(eq(rawReport.importBatchId, importBatchId));
+
+    if (records.length === 0) return;
+
+    const unitDataMap = new Map<string, { reportQuantity: number; spuSet: Set<string> }>();
+
+    for (const record of records) {
+      if (!record.reportTime) continue;
+
+      const dateStr = this.formatDateFromDate(record.reportTime);
+      const unit = this.mapStationToUnit(record.stationCode, record.processName);
+      if (!unit) continue;
+
+      const key = `${dateStr}|${unit}`;
+      const existing = unitDataMap.get(key);
+      const qty = record.qualifiedQuantity ?? 0;
+      const spu = this.getProductSpu(record.productCode, record.mappingStatus);
+
+      if (existing) {
+        existing.reportQuantity += qty;
+        if (spu) existing.spuSet.add(spu);
+      } else {
+        unitDataMap.set(key, {
+          reportQuantity: qty,
+          spuSet: spu ? new Set([spu]) : new Set(),
+        });
+      }
+    }
+
+    for (const [key, data] of unitDataMap) {
+      const [dateStr, unit] = key.split('|');
+
+      await this.upsertUnitSummary(dateStr, unit, null, null, data.reportQuantity, 0);
+
+      for (const spu of data.spuSet) {
+        await this.upsertUnitSummary(dateStr, unit, spu, null, data.reportQuantity, 0);
+      }
+    }
+
+    this.logger.log(`报工汇总完成: ${unitDataMap.size} 条汇总记录`);
+  }
+
+  private async summarizeAttendanceData(importBatchId: string): Promise<void> {
+    const records = await this.db
+      .select({
+        businessDate: rawAttendance.businessDate,
+        normalizedUnit: rawAttendance.normalizedUnit,
+        actualAttendSpu: rawAttendance.actualAttendSpu,
+        isCounted: rawAttendance.isCounted,
+        employeeNo: rawAttendance.employeeNo,
+      })
+      .from(rawAttendance)
+      .where(eq(rawAttendance.importBatchId, importBatchId));
+
+    if (records.length === 0) return;
+
+    const unitDataMap = new Map<string, { employees: Set<string>; spuSet: Set<string> }>();
+
+    for (const record of records) {
+      if (!record.isCounted || !record.businessDate) continue;
+
+      const unit = this.mapAttendanceUnitToUnit(record.normalizedUnit);
+      if (!unit) continue;
+
+      const dateStr = record.businessDate;
+      const key = `${dateStr}|${unit}`;
+      const existing = unitDataMap.get(key);
+
+      if (existing) {
+        if (record.employeeNo) existing.employees.add(record.employeeNo);
+        if (record.actualAttendSpu) existing.spuSet.add(record.actualAttendSpu);
+      } else {
+        unitDataMap.set(key, {
+          employees: record.employeeNo ? new Set([record.employeeNo]) : new Set(),
+          spuSet: record.actualAttendSpu ? new Set([record.actualAttendSpu]) : new Set(),
+        });
+      }
+    }
+
+    for (const [key, data] of unitDataMap) {
+      const [dateStr, unit] = key.split('|');
+      const attendanceCount = data.employees.size;
+
+      await this.upsertUnitSummary(dateStr, unit, null, null, 0, attendanceCount);
+
+      for (const spu of data.spuSet) {
+        await this.upsertUnitSummary(dateStr, unit, spu, null, 0, attendanceCount);
+      }
+    }
+
+    this.logger.log(`出勤汇总完成: ${unitDataMap.size} 条汇总记录`);
+  }
+
+  private async upsertUnitSummary(
+    businessDate: string,
+    productionUnit: string,
+    spu: string | null,
+    spuName: string | null,
+    reportQuantity: number,
+    attendanceCount: number
+  ): Promise<void> {
+    const conditions = spu
+      ? sql`business_date = ${businessDate} AND production_unit = ${productionUnit} AND spu = ${spu}`
+      : sql`business_date = ${businessDate} AND production_unit = ${productionUnit} AND spu IS NULL`;
+
+    const existing = await this.db
+      .select({ id: unitSummary.id, reportQuantity: unitSummary.reportQuantity, attendanceCount: unitSummary.attendanceCount })
+      .from(unitSummary)
+      .where(conditions)
+      .limit(1);
+
+    if (existing.length > 0) {
+      const newReportQty = (existing[0].reportQuantity ?? 0) + reportQuantity;
+      const newAttendCnt = (existing[0].attendanceCount ?? 0) + attendanceCount;
+      const status = this.calculateStatus(newReportQty, newAttendCnt);
+
+      await this.db
+        .update(unitSummary)
+        .set({
+          reportQuantity: newReportQty,
+          attendanceCount: newAttendCnt,
+          status,
+        })
+        .where(eq(unitSummary.id, existing[0].id));
+    } else {
+      const status = this.calculateStatus(reportQuantity, attendanceCount);
+      await this.db.insert(unitSummary).values({
+        businessDate,
+        productionUnit,
+        spu,
+        spuName,
+        reportQuantity,
+        attendanceCount,
+        status,
+      });
+    }
+  }
+
+  private calculateStatus(reportQuantity: number, attendanceCount: number): string {
+    if (reportQuantity > 0) return 'normal';
+    if (attendanceCount > 0) return 'abnormal';
+    return 'pending';
+  }
+
+  private mapStationToUnit(stationCode: string | null, processName: string | null): string | null {
+    const name = (stationCode || processName || '').trim();
+    for (const unit of PRODUCTION_UNITS) {
+      if (name.includes(unit) || unit.includes(name)) return unit;
+    }
+    if (name.includes('下料') || name.includes('切割')) return '下料';
+    if (name.includes('焊')) return '焊接';
+    if (name.includes('CNC') || name.includes('数控') || name.includes('机加')) return 'CNC';
+    if (name.includes('打磨') || name.includes('抛光')) return '打磨';
+    if (name.includes('喷') || name.includes('涂') || name.includes('粉')) return '喷粉';
+    if (name.includes('溜') || name.includes('绕')) return '溜丝';
+    if (name.includes('T1')) return 'T1线';
+    if (name.includes('T2')) return 'T2线';
+    if (name.includes('T3')) return 'T3线';
+    return null;
+  }
+
+  private mapAttendanceUnitToUnit(unitName: string | null): string | null {
+    return this.mapStationToUnit(unitName, null);
+  }
+
+  private getProductSpu(productCode: string | null, mappingStatus: string | null): string | null {
+    if (mappingStatus === 'success' && productCode) return productCode;
+    return null;
+  }
+
+  private formatDateFromDate(date: Date): string {
+    const d = new Date(date);
+    const year = d.getFullYear();
+    const month = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
   }
 }

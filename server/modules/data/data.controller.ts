@@ -97,4 +97,17 @@ export class DataController {
     const pageSize = Math.min(parseInt(pageSizeStr, 10) || 20, 100);
     return this.dataService.getImportRecords(page, pageSize);
   }
+
+  @Post('summarize')
+  @NeedLogin()
+  async summarizeData(
+    @Body() body: { type: ImportType; importBatchId?: string }
+  ): Promise<{ success: boolean; message: string }> {
+    try {
+      await this.dataService.summarizeData(body.type, body.importBatchId || '');
+      return { success: true, message: '数据汇总已触发' };
+    } catch (err) {
+      return { success: false, message: String(err) };
+    }
+  }
 }
