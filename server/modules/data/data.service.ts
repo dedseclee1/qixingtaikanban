@@ -175,7 +175,10 @@ export class DataService {
       throw new BadRequestException('不支持的导入类型');
     }
 
-    const headers = Object.keys(headerMap);
+    // 只提取中文表头（包含中文字符的键）
+    const headers = Object.keys(headerMap).filter((key) =>
+      /[\u4e00-\u9fa5]/.test(key)
+    );
     const wb = XLSX.utils.book_new();
     const ws = XLSX.utils.aoa_to_sheet([headers]);
     XLSX.utils.book_append_sheet(wb, ws, 'Sheet1');
