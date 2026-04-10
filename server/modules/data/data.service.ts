@@ -21,6 +21,7 @@ import type {
 } from '@shared/api.interface';
 
 const BOM_HEADER_MAP: Record<string, string> = {
+  // 中文表头映射
   'SPU': 'spu',
   'SKU': 'sku',
   'BOM层级': 'bom_level',
@@ -49,9 +50,39 @@ const BOM_HEADER_MAP: Record<string, string> = {
   '最小订货量': 'min_order_quantity',
   '标准子项用量(不考虑精度)': 'standard_sub_dosage',
   '实际子项用量(不考虑精度)': 'actual_sub_dosage',
+  // 英文表头映射（兼容旧模板）
+  'spu': 'spu',
+  'sku': 'sku',
+  'bom_level': 'bom_level',
+  'sub_material_code': 'sub_material_code',
+  'material_name': 'material_name',
+  'spec_model': 'spec_model',
+  'material_property': 'material_property',
+  'bom_version': 'bom_version',
+  'data_status': 'data_status',
+  'unit': 'unit',
+  'dosage': 'dosage',
+  'dosage_denominator': 'dosage_denominator',
+  'sub_type': 'sub_type',
+  'standard_dosage': 'standard_dosage',
+  'actual_quantity': 'actual_quantity',
+  'auxiliary_attr': 'auxiliary_attr',
+  'dosage_type': 'dosage_type',
+  'is_skip': 'is_skip',
+  'fixed_loss': 'fixed_loss',
+  'variable_loss_rate': 'variable_loss_rate',
+  'replacement_strategy': 'replacement_strategy',
+  'replacement_method': 'replacement_method',
+  'replacement_main': 'replacement_main',
+  'remark': 'remark',
+  'has_by_product': 'has_by_product',
+  'min_order_quantity': 'min_order_quantity',
+  'standard_sub_dosage': 'standard_sub_dosage',
+  'actual_sub_dosage': 'actual_sub_dosage',
 };
 
 const REPORT_HEADER_MAP: Record<string, string> = {
+  // 中文表头映射
   '报工编号': 'report_no',
   '报工时间': 'report_time',
   '生产订单号': 'production_order_no',
@@ -69,9 +100,27 @@ const REPORT_HEADER_MAP: Record<string, string> = {
   '报工人姓名': 'employee_name',
   '周转箱号': 'turnover_box_no',
   '周转箱记录号': 'turnover_box_record_no',
+  // 英文表头映射（兼容旧模板）
+  'report_no': 'report_no',
+  'report_time': 'report_time',
+  'production_order_no': 'production_order_no',
+  'dispatch_order_no': 'dispatch_order_no',
+  'product_code': 'product_code',
+  'product_name': 'product_name',
+  'process_no': 'process_no',
+  'process_name': 'process_name',
+  'station_code': 'station_code',
+  'station_name': 'station_name',
+  'qualified_quantity': 'qualified_quantity',
+  'unqualified_quantity': 'unqualified_quantity',
+  'report_employee_no': 'report_employee_no',
+  'employee_name': 'employee_name',
+  'turnover_box_no': 'turnover_box_no',
+  'turnover_box_record_no': 'turnover_box_record_no',
 };
 
 const ATTENDANCE_HEADER_MAP: Record<string, string> = {
+  // 中文表头映射
   '业务日期': 'business_date',
   '班次': 'shift',
   '员工工号': 'employee_no',
@@ -85,6 +134,20 @@ const ATTENDANCE_HEADER_MAP: Record<string, string> = {
   '下班时间': 'off_duty_time',
   '班组': 'team',
   '备注': 'remark',
+  // 英文表头映射（兼容旧模板）
+  'business_date': 'business_date',
+  'shift': 'shift',
+  'employee_no': 'employee_no',
+  'employee_name': 'employee_name',
+  'belong_unit': 'belong_unit',
+  'actual_attend_unit': 'actual_attend_unit',
+  'actual_attend_spu': 'actual_attend_spu',
+  'attendance_status': 'attendance_status',
+  'is_counted': 'is_counted',
+  'on_duty_time': 'on_duty_time',
+  'off_duty_time': 'off_duty_time',
+  'team': 'team',
+  'remark': 'remark',
 };
 
 const HEADER_MAPS: Record<ImportType, Record<string, string>> = {
