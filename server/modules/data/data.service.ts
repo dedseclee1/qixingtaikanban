@@ -11,7 +11,9 @@ import {
   rawAttendance,
   importRecord,
   ambiguitySplitResult,
+  unitSummary,
 } from '@server/database/schema';
+import { PRODUCTION_UNITS } from '@server/common/constants/production-units';
 import type {
   UploadValidateResponse,
   UploadConfirmResponse,
@@ -21,24 +23,25 @@ import type {
 } from '@shared/api.interface';
 
 const BOM_HEADER_MAP: Record<string, string> = {
+  // 中文表头映射
   'SPU': 'spu',
   'SKU': 'sku',
   'BOM层级': 'bom_level',
-  '子物料编码': 'sub_material_code',
+  '子项物料编码': 'sub_material_code',
   '物料名称': 'material_name',
   '规格型号': 'spec_model',
+  '物料属性': 'material_property',
   'BOM版本': 'bom_version',
   '数据状态': 'data_status',
   '单位': 'unit',
   '用量': 'dosage',
-  '物料属性': 'material_property',
+  '用量:分母': 'dosage_denominator',
   '子项类型': 'sub_type',
-  '是否跳层': 'is_skip',
   '标准用量': 'standard_dosage',
   '实际数量': 'actual_quantity',
   '辅助属性': 'auxiliary_attr',
   '用量类型': 'dosage_type',
-  '用量:分母': 'dosage_denominator',
+  '是否跳层': 'is_skip',
   '固定损耗': 'fixed_loss',
   '变动损耗率': 'variable_loss_rate',
   '替代策略': 'replacement_strategy',
@@ -47,18 +50,50 @@ const BOM_HEADER_MAP: Record<string, string> = {
   '生效日期': 'effective_date',
   '失效日期': 'expiry_date',
   '备注': 'remark',
-  '是否有联产品': 'has_by_product',
+  '存在联副产品': 'has_by_product',
   '最小订货量': 'min_order_quantity',
-  '标准分子用量': 'standard_sub_dosage',
-  '实际分子用量': 'actual_sub_dosage',
+  '标准子项用量(不考虑精度)': 'standard_sub_dosage',
+  '实际子项用量(不考虑精度)': 'actual_sub_dosage',
+  // 英文表头映射（兼容旧模板）
+  'spu': 'spu',
+  'sku': 'sku',
+  'bom_level': 'bom_level',
+  'sub_material_code': 'sub_material_code',
+  'material_name': 'material_name',
+  'spec_model': 'spec_model',
+  'material_property': 'material_property',
+  'bom_version': 'bom_version',
+  'data_status': 'data_status',
+  'unit': 'unit',
+  'dosage': 'dosage',
+  'dosage_denominator': 'dosage_denominator',
+  'sub_type': 'sub_type',
+  'standard_dosage': 'standard_dosage',
+  'actual_quantity': 'actual_quantity',
+  'auxiliary_attr': 'auxiliary_attr',
+  'dosage_type': 'dosage_type',
+  'is_skip': 'is_skip',
+  'fixed_loss': 'fixed_loss',
+  'variable_loss_rate': 'variable_loss_rate',
+  'replacement_strategy': 'replacement_strategy',
+  'replacement_method': 'replacement_method',
+  'replacement_main': 'replacement_main',
+  'effective_date': 'effective_date',
+  'expiry_date': 'expiry_date',
+  'remark': 'remark',
+  'has_by_product': 'has_by_product',
+  'min_order_quantity': 'min_order_quantity',
+  'standard_sub_dosage': 'standard_sub_dosage',
+  'actual_sub_dosage': 'actual_sub_dosage',
 };
 
 const REPORT_HEADER_MAP: Record<string, string> = {
-  '报工编号': 'report_no',
+  // 中文表头映射（与用户模板一致）
+  '报工单号': 'report_no',
   '报工时间': 'report_time',
   '生产订单号': 'production_order_no',
   '派工单号': 'dispatch_order_no',
-  '产品编码': 'product_code',
+  '产品料号': 'product_code',
   '产品名称': 'product_name',
   '规格型号': 'spec_model',
   '工序编号': 'process_no',
@@ -67,17 +102,38 @@ const REPORT_HEADER_MAP: Record<string, string> = {
   '工位名称': 'station_name',
   '合格数量': 'qualified_quantity',
   '不合格数量': 'unqualified_quantity',
-  '报工人工号': 'report_employee_no',
-  '报工人姓名': 'employee_name',
+  '报工员工': 'report_employee_no',
+  '员工姓名': 'employee_name',
   '周转箱号': 'turnover_box_no',
   '周转箱记录号': 'turnover_box_record_no',
+  // 英文表头映射（兼容旧模板）
+  'report_no': 'report_no',
+  'report_time': 'report_time',
+  'production_order_no': 'production_order_no',
+  'dispatch_order_no': 'dispatch_order_no',
+  'product_code': 'product_code',
+  'product_name': 'product_name',
+  'process_no': 'process_no',
+  'process_name': 'process_name',
+  'station_code': 'station_code',
+  'station_name': 'station_name',
+  'qualified_quantity': 'qualified_quantity',
+  'unqualified_quantity': 'unqualified_quantity',
+  'report_employee_no': 'report_employee_no',
+  'employee_name': 'employee_name',
+  'turnover_box_no': 'turnover_box_no',
+  'turnover_box_record_no': 'turnover_box_record_no',
 };
 
 const ATTENDANCE_HEADER_MAP: Record<string, string> = {
+  // 中文表头映射
   '业务日期': 'business_date',
   '班次': 'shift',
   '员工工号': 'employee_no',
   '员工姓名': 'employee_name',
+  // 向后兼容旧模板（使用简化的表头）
+  '工号': 'employee_no',
+  '姓名': 'employee_name',
   '所属单元': 'belong_unit',
   '实际出勤单元': 'actual_attend_unit',
   '实际出勤SPU': 'actual_attend_spu',
@@ -87,6 +143,20 @@ const ATTENDANCE_HEADER_MAP: Record<string, string> = {
   '下班时间': 'off_duty_time',
   '班组': 'team',
   '备注': 'remark',
+  // 英文表头映射（兼容旧模板）
+  'business_date': 'business_date',
+  'shift': 'shift',
+  'employee_no': 'employee_no',
+  'employee_name': 'employee_name',
+  'belong_unit': 'belong_unit',
+  'actual_attend_unit': 'actual_attend_unit',
+  'actual_attend_spu': 'actual_attend_spu',
+  'attendance_status': 'attendance_status',
+  'is_counted': 'is_counted',
+  'on_duty_time': 'on_duty_time',
+  'off_duty_time': 'off_duty_time',
+  'team': 'team',
+  'remark': 'remark',
 };
 
 const HEADER_MAPS: Record<ImportType, Record<string, string>> = {
@@ -110,7 +180,92 @@ export class DataService {
       throw new BadRequestException('不支持的导入类型');
     }
 
-    const headers = Object.keys(headerMap);
+    // 定义BOM模板字段顺序
+    const BOM_TEMPLATE_HEADERS = [
+      'SPU',
+      'SKU',
+      'BOM层级',
+      '子项物料编码',
+      '物料名称',
+      '规格型号',
+      '物料属性',
+      'BOM版本',
+      '数据状态',
+      '单位',
+      '用量',
+      '用量:分母',
+      '子项类型',
+      '标准用量',
+      '实际数量',
+      '辅助属性',
+      '用量类型',
+      '是否跳层',
+      '固定损耗',
+      '变动损耗率',
+      '替代策略',
+      '替代方式',
+      '替代主料',
+      '生效日期',
+      '失效日期',
+      '备注',
+      '存在联副产品',
+      '最小订货量',
+      '标准子项用量(不考虑精度)',
+      '实际子项用量(不考虑精度)',
+    ];
+
+    // 定义报工模板字段顺序
+    const REPORT_TEMPLATE_HEADERS = [
+      '报工单号',
+      '报工时间',
+      '生产订单号',
+      '派工单号',
+      '产品料号',
+      '产品名称',
+      '规格型号',
+      '工序编号',
+      '工序名称',
+      '工位编码',
+      '工位名称',
+      '合格数量',
+      '不合格数量',
+      '报工员工',
+      '员工姓名',
+      '周转箱号',
+      '周转箱记录号',
+    ];
+
+    // 定义出勤模板字段顺序
+    const ATTENDANCE_TEMPLATE_HEADERS = [
+      '业务日期',
+      '班次',
+      '员工工号',
+      '员工姓名',
+      '归属单元',
+      '实际出勤单元',
+      '实际出勤SPU',
+      '计入出勤',
+      '上班打卡时间',
+      '下班打卡时间',
+      '出勤状态',
+      '班组',
+      '备注',
+    ];
+
+    let headers: string[];
+    if (type === 'bom') {
+      headers = BOM_TEMPLATE_HEADERS;
+    } else if (type === 'report') {
+      headers = REPORT_TEMPLATE_HEADERS;
+    } else if (type === 'attendance') {
+      headers = ATTENDANCE_TEMPLATE_HEADERS;
+    } else {
+      // 其他类型使用原始映射的键（只保留中文表头）
+      headers = Object.keys(headerMap).filter(
+        (key) => key !== key.toLowerCase()
+      );
+    }
+
     const wb = XLSX.utils.book_new();
     const ws = XLSX.utils.aoa_to_sheet([headers]);
     XLSX.utils.book_append_sheet(wb, ws, 'Sheet1');
@@ -146,20 +301,41 @@ export class DataService {
   async confirmImport(
     importRecordId: string,
     type: ImportType,
-    rows: Record<string, unknown>[]
+    rows: Record<string, unknown>[],
+    isLastBatch?: boolean,
+    batchIndex?: number
   ): Promise<UploadConfirmResponse> {
+    this.logger.log(
+      `开始导入确认: type=${type}, importRecordId=${importRecordId}, rows=${rows.length}, batchIndex=${batchIndex ?? 0}, isLastBatch=${isLastBatch ?? true}`
+    );
     let successCount = 0;
     let failedCount = 0;
     let ambiguityCount = 0;
 
     if (type === 'bom') {
-      for (const row of rows) {
-        try {
-          await this.db.insert(rawBom).values({
+      try {
+        const bomRows = rows.map((row) => {
+          // 处理bom_level: "0" -> 0, ".1" -> 1, "..2" -> 2
+          let bomLevel: number | null = null;
+          if (row.bom_level != null && row.bom_level !== '') {
+            const levelStr = String(row.bom_level).replace(/^\.+/, '');
+            const parsed = parseInt(levelStr, 10);
+            bomLevel = isNaN(parsed) ? null : parsed;
+          }
+
+          // 清理extraData，移除undefined值确保JSON可序列化
+          const extraData: Record<string, unknown> = {};
+          for (const [key, value] of Object.entries(row)) {
+            if (value !== undefined) {
+              extraData[key] = value;
+            }
+          }
+
+          return {
             importBatchId: importRecordId,
             spu: (row.spu as string) || null,
             sku: (row.sku as string) || null,
-            bomLevel: row.bom_level ? parseInt(String(row.bom_level), 10) : null,
+            bomLevel,
             subMaterialCode: (row.sub_material_code as string) || null,
             materialName: (row.material_name as string) || null,
             specModel: (row.spec_model as string) || null,
@@ -169,78 +345,140 @@ export class DataService {
             dosage: row.dosage ? parseFloat(String(row.dosage)) : null,
             subType: (row.sub_type as string) || null,
             isSkip: row.is_skip === '是' || row.is_skip === true,
-            extraData: row,
-          });
-          successCount++;
-        } catch (err) {
-          this.logger.error(`BOM导入行失败: ${String(err)}`);
-          failedCount++;
+            extraData,
+          };
+        });
+
+        // 分批插入，每批1000条避免内存问题
+        const BATCH_SIZE = 1000;
+        for (let i = 0; i < bomRows.length; i += BATCH_SIZE) {
+          const batch = bomRows.slice(i, i + BATCH_SIZE);
+          await this.db.insert(rawBom).values(batch);
+          this.logger.debug(`BOM分批插入: ${Math.min(i + batch.length, bomRows.length)}/${bomRows.length}`);
         }
+        successCount = bomRows.length;
+      } catch (err) {
+        this.logger.error(
+          `BOM批量导入失败: ${err instanceof Error ? err.stack : String(err)}`
+        );
+        failedCount = rows.length;
       }
     } else if (type === 'report') {
-      for (const row of rows) {
-        try {
+      try {
+        const reportRows = rows.map((row) => {
           const productCode = (row.product_code as string) || '';
           const mappingStatus = productCode ? 'success' : 'failed';
 
-          await this.db.insert(rawReport).values({
+          // 解析报工时间
+          let reportTime: Date | null = null;
+          if (row.report_time) {
+            const parsedDate = new Date(String(row.report_time));
+            if (!isNaN(parsedDate.getTime())) {
+              reportTime = parsedDate;
+            }
+          }
+
+          // 根据工位编码和工序名称计算生产单元
+          const stationCode = (row.station_code as string) || null;
+          const processName = (row.process_name as string) || null;
+          const productionUnit = this.mapStationToUnit(stationCode, processName);
+
+          return {
             importBatchId: importRecordId,
             reportNo: (row.report_no as string) || null,
+            reportTime,
             productCode,
             productName: (row.product_name as string) || null,
-            processName: (row.process_name as string) || null,
-            stationCode: (row.station_code as string) || null,
+            processName,
+            stationCode,
             qualifiedQuantity: row.qualified_quantity
               ? parseInt(String(row.qualified_quantity), 10)
               : 0,
             employeeNo: (row.report_employee_no as string) || null,
             employeeName: (row.employee_name as string) || null,
-            productionUnit: null,
+            productionUnit,
             mappingStatus,
             extraData: row,
-          });
-          successCount++;
-        } catch (err) {
-          this.logger.error(`报工导入行失败: ${String(err)}`);
-          failedCount++;
+          };
+        });
+
+        // 分批插入，每批1000条
+        const BATCH_SIZE = 1000;
+        for (let i = 0; i < reportRows.length; i += BATCH_SIZE) {
+          const batch = reportRows.slice(i, i + BATCH_SIZE);
+          await this.db.insert(rawReport).values(batch);
+          this.logger.debug(`报工分批插入: ${Math.min(i + batch.length, reportRows.length)}/${reportRows.length}`);
         }
+        successCount = reportRows.length;
+      } catch (err) {
+        this.logger.error(`报工批量导入失败: ${String(err)}`);
+        failedCount = rows.length;
       }
     } else if (type === 'attendance') {
-      for (const row of rows) {
-        try {
-          await this.db.insert(rawAttendance).values({
-            importBatchId: importRecordId,
-            businessDate: (row.business_date as string) || null,
-            shift: (row.shift as string) || null,
-            employeeNo: (row.employee_no as string) || null,
-            employeeName: (row.employee_name as string) || null,
-            belongUnit: (row.belong_unit as string) || null,
-            actualAttendUnit: (row.actual_attend_unit as string) || null,
-            actualAttendSpu: (row.actual_attend_spu as string) || null,
-            attendanceStatus: (row.attendance_status as string) || null,
-            isCounted: row.is_counted === '是' || row.is_counted === true,
-            normalizedUnit: (row.actual_attend_unit as string) || (row.belong_unit as string) || null,
-            extraData: row,
-          });
-          successCount++;
-        } catch (err) {
-          this.logger.error(`出勤导入行失败: ${String(err)}`);
-          failedCount++;
+      try {
+        const attendanceRows = rows.map((row) => ({
+          importBatchId: importRecordId,
+          businessDate: (row.business_date as string) || null,
+          shift: (row.shift as string) || null,
+          employeeNo: (row.employee_no as string) || null,
+          employeeName: (row.employee_name as string) || null,
+          belongUnit: (row.belong_unit as string) || null,
+          actualAttendUnit: (row.actual_attend_unit as string) || null,
+          actualAttendSpu: (row.actual_attend_spu as string) || null,
+          attendanceStatus: (row.attendance_status as string) || null,
+          isCounted: row.is_counted === '是' || row.is_counted === true,
+          normalizedUnit:
+            (row.actual_attend_unit as string) ||
+            (row.belong_unit as string) ||
+            null,
+          extraData: row,
+        }));
+
+        // 分批插入，每批1000条
+        const BATCH_SIZE = 1000;
+        for (let i = 0; i < attendanceRows.length; i += BATCH_SIZE) {
+          const batch = attendanceRows.slice(i, i + BATCH_SIZE);
+          await this.db.insert(rawAttendance).values(batch);
+          this.logger.debug(`出勤分批插入: ${Math.min(i + batch.length, attendanceRows.length)}/${attendanceRows.length}`);
         }
+        successCount = attendanceRows.length;
+      } catch (err) {
+        this.logger.error(`出勤批量导入失败: ${String(err)}`);
+        failedCount = rows.length;
       }
     }
 
-    await this.db
-      .update(importRecord)
-      .set({
-        status: 'success',
-        totalCount: rows.length,
-        successCount,
-        failedCount,
-        skippedCount: 0,
-        ambiguityCount,
-      })
-      .where(eq(importRecord.id, importRecordId));
+    // 只在最后一批或单批导入时更新导入记录统计并触发数据汇总
+    const shouldUpdateRecord = isLastBatch !== false;
+
+    if (shouldUpdateRecord) {
+      try {
+        this.logger.log(
+          `更新导入记录: importRecordId=${importRecordId}, successCount=${successCount}, failedCount=${failedCount}`
+        );
+        await this.db
+          .update(importRecord)
+          .set({
+            status: 'success',
+            totalCount: rows.length,
+            successCount,
+            failedCount,
+            skippedCount: 0,
+            ambiguityCount,
+          })
+          .where(eq(importRecord.id, importRecordId));
+        
+        // 数据导入完成后，触发数据汇总
+        if (type === 'report' || type === 'attendance') {
+          await this.summarizeData(type, importRecordId);
+        }
+      } catch (updateErr) {
+        this.logger.error(
+          `更新导入记录失败: importRecordId=${importRecordId}, error=${updateErr instanceof Error ? updateErr.stack : String(updateErr)}`
+        );
+        throw updateErr;
+      }
+    }
 
     return {
       success: failedCount === 0,
@@ -289,5 +527,243 @@ export class DataService {
       })),
       total: countResult[0].count,
     };
+  }
+
+  async summarizeData(type: ImportType, importBatchId: string): Promise<void> {
+    this.logger.log(`开始数据汇总: type=${type}, batchId=${importBatchId}`);
+
+    try {
+      if (type === 'report') {
+        await this.summarizeReportData(importBatchId);
+      } else if (type === 'attendance') {
+        await this.summarizeAttendanceData(importBatchId);
+      }
+    } catch (err) {
+      this.logger.error(
+        `数据汇总失败: type=${type}, error=${err instanceof Error ? err.stack : String(err)}`
+      );
+    }
+  }
+
+  private async summarizeReportData(importBatchId: string): Promise<void> {
+    const records = await this.db
+      .select({
+        reportTime: rawReport.reportTime,
+        stationCode: rawReport.stationCode,
+        processName: rawReport.processName,
+        qualifiedQuantity: rawReport.qualifiedQuantity,
+        productCode: rawReport.productCode,
+        productName: rawReport.productName,
+        mappingStatus: rawReport.mappingStatus,
+      })
+      .from(rawReport)
+      .where(eq(rawReport.importBatchId, importBatchId));
+
+    if (records.length === 0) return;
+
+    // 存储单元级汇总和 SPU 级汇总（按 SPU 分别累加）
+    const unitDataMap = new Map<
+      string,
+      { reportQuantity: number; spuQuantityMap: Map<string, number> }
+    >();
+
+    for (const record of records) {
+      if (!record.reportTime) continue;
+
+      const dateStr = this.formatDateFromDate(record.reportTime);
+      const unit = this.mapStationToUnit(record.stationCode, record.processName);
+      if (!unit) continue;
+
+      const key = `${dateStr}|${unit}`;
+      const existing = unitDataMap.get(key);
+      const qty = record.qualifiedQuantity ?? 0;
+      const spu = this.getProductSpu(record.productCode, record.mappingStatus);
+
+      if (existing) {
+        existing.reportQuantity += qty;
+        if (spu) {
+          const currentQty = existing.spuQuantityMap.get(spu) ?? 0;
+          existing.spuQuantityMap.set(spu, currentQty + qty);
+        }
+      } else {
+        const spuQuantityMap = new Map<string, number>();
+        if (spu) spuQuantityMap.set(spu, qty);
+        unitDataMap.set(key, {
+          reportQuantity: qty,
+          spuQuantityMap,
+        });
+      }
+    }
+
+    for (const [key, data] of unitDataMap) {
+      const [dateStr, unit] = key.split('|');
+
+      // 写入单元级汇总（所有 SPU 合计）
+      await this.upsertUnitSummary(dateStr, unit, null, null, data.reportQuantity, 0);
+
+      // 写入 SPU 级汇总（每个 SPU 各自的数量）
+      for (const [spu, spuQty] of data.spuQuantityMap) {
+        await this.upsertUnitSummary(dateStr, unit, spu, null, spuQty, 0);
+      }
+    }
+
+    this.logger.log(`报工汇总完成: ${unitDataMap.size} 条汇总记录`);
+  }
+
+  private async summarizeAttendanceData(importBatchId: string): Promise<void> {
+    const records = await this.db
+      .select({
+        businessDate: rawAttendance.businessDate,
+        normalizedUnit: rawAttendance.normalizedUnit,
+        actualAttendSpu: rawAttendance.actualAttendSpu,
+        isCounted: rawAttendance.isCounted,
+        employeeNo: rawAttendance.employeeNo,
+      })
+      .from(rawAttendance)
+      .where(eq(rawAttendance.importBatchId, importBatchId));
+
+    if (records.length === 0) return;
+
+    // 存储单元级和 SPU 级出勤员工（按 SPU 分别统计）
+    const unitDataMap = new Map<
+      string,
+      { employees: Set<string>; spuEmployeeMap: Map<string, Set<string>> }
+    >();
+
+    for (const record of records) {
+      if (!record.isCounted || !record.businessDate) continue;
+
+      const unit = this.mapAttendanceUnitToUnit(record.normalizedUnit);
+      if (!unit) continue;
+
+      const dateStr = record.businessDate;
+      const key = `${dateStr}|${unit}`;
+      const existing = unitDataMap.get(key);
+
+      if (existing) {
+        if (record.employeeNo) existing.employees.add(record.employeeNo);
+        if (record.actualAttendSpu && record.employeeNo) {
+          const spuEmployees = existing.spuEmployeeMap.get(record.actualAttendSpu);
+          if (spuEmployees) {
+            spuEmployees.add(record.employeeNo);
+          } else {
+            existing.spuEmployeeMap.set(record.actualAttendSpu, new Set([record.employeeNo]));
+          }
+        }
+      } else {
+        const spuEmployeeMap = new Map<string, Set<string>>();
+        if (record.actualAttendSpu && record.employeeNo) {
+          spuEmployeeMap.set(record.actualAttendSpu, new Set([record.employeeNo]));
+        }
+        unitDataMap.set(key, {
+          employees: record.employeeNo ? new Set([record.employeeNo]) : new Set(),
+          spuEmployeeMap,
+        });
+      }
+    }
+
+    for (const [key, data] of unitDataMap) {
+      const [dateStr, unit] = key.split('|');
+      const attendanceCount = data.employees.size;
+
+      // 写入单元级汇总（所有员工合计）
+      await this.upsertUnitSummary(dateStr, unit, null, null, 0, attendanceCount);
+
+      // 写入 SPU 级汇总（每个 SPU 各自的出勤人数）
+      for (const [spu, spuEmployees] of data.spuEmployeeMap) {
+        await this.upsertUnitSummary(dateStr, unit, spu, null, 0, spuEmployees.size);
+      }
+    }
+
+    this.logger.log(`出勤汇总完成: ${unitDataMap.size} 条汇总记录`);
+  }
+
+  private async upsertUnitSummary(
+    businessDate: string,
+    productionUnit: string,
+    spu: string | null,
+    spuName: string | null,
+    reportQuantity: number,
+    attendanceCount: number
+  ): Promise<void> {
+    const conditions = spu
+      ? sql`business_date = ${businessDate} AND production_unit = ${productionUnit} AND spu = ${spu}`
+      : sql`business_date = ${businessDate} AND production_unit = ${productionUnit} AND spu IS NULL`;
+
+    const existing = await this.db
+      .select({ id: unitSummary.id, reportQuantity: unitSummary.reportQuantity, attendanceCount: unitSummary.attendanceCount })
+      .from(unitSummary)
+      .where(conditions)
+      .limit(1);
+
+    if (existing.length > 0) {
+      const newReportQty = (existing[0].reportQuantity ?? 0) + reportQuantity;
+      const newAttendCnt = (existing[0].attendanceCount ?? 0) + attendanceCount;
+      const status = this.calculateStatus(newReportQty, newAttendCnt);
+
+      await this.db
+        .update(unitSummary)
+        .set({
+          reportQuantity: newReportQty,
+          attendanceCount: newAttendCnt,
+          status,
+        })
+        .where(eq(unitSummary.id, existing[0].id));
+    } else {
+      const status = this.calculateStatus(reportQuantity, attendanceCount);
+      await this.db.insert(unitSummary).values({
+        businessDate,
+        productionUnit,
+        spu,
+        spuName,
+        reportQuantity,
+        attendanceCount,
+        status,
+      });
+    }
+  }
+
+  private calculateStatus(reportQuantity: number, attendanceCount: number): string {
+    if (reportQuantity > 0) return 'normal';
+    if (attendanceCount > 0) return 'abnormal';
+    return 'pending';
+  }
+
+  private mapStationToUnit(stationCode: string | null, processName: string | null): string | null {
+    const station = (stationCode || '').trim();
+    const process = (processName || '').trim();
+
+    // 1. 按工序名称 + 工位编码组合优先映射
+    if (process === '骑行台-包装' && station.includes('T1')) return 'T1线';
+    if (process === '骑行台-包装' && station.includes('T2')) return 'T2线';
+    if (process === '骑行台-包装' && station.includes('T3')) return 'T3线';
+
+    // 2. 按工序名称映射
+    if (process === '焊接1') return '焊接';
+    if (process === '铣1') return 'CNC';
+    if (process === '打磨1') return '打磨';
+    if (process === '喷粉1') return '喷粉';
+    if (process === '骑行台-管套组装') return '溜丝';
+    if (process === '骑行台-主梁挑选攻丝') return '溜丝';
+
+    // 无法匹配
+    return null;
+  }
+
+  private mapAttendanceUnitToUnit(unitName: string | null): string | null {
+    return this.mapStationToUnit(unitName, null);
+  }
+
+  private getProductSpu(productCode: string | null, mappingStatus: string | null): string | null {
+    if (mappingStatus === 'success' && productCode) return productCode;
+    return null;
+  }
+
+  private formatDateFromDate(date: Date): string {
+    const d = new Date(date);
+    const year = d.getFullYear();
+    const month = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
   }
 }

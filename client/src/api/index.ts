@@ -13,6 +13,7 @@ import type {
   AmbiguitySplitResponse,
   UploadValidateResponse,
   UploadConfirmResponse,
+  UploadConfirmRequest,
 } from '@shared/api.interface';
 
 export async function getOverviewStats(
@@ -69,8 +70,14 @@ export async function getUnitSummary(
   if (startDate) params.append('startDate', startDate);
   if (endDate) params.append('endDate', endDate);
 
+  const queryString = params.toString();
+  const encodedUnitId = encodeURIComponent(unitId);
+  const url = queryString
+    ? `/api/unit/${encodedUnitId}/summary?${queryString}`
+    : `/api/unit/${encodedUnitId}/summary`;
+
   const response = await axiosForBackend({
-    url: `/api/unit/${unitId}/summary?${params.toString()}`,
+    url,
     method: 'GET',
   });
   return response.data;
@@ -85,8 +92,14 @@ export async function getUnitSpuDetails(
   if (startDate) params.append('startDate', startDate);
   if (endDate) params.append('endDate', endDate);
 
+  const queryString = params.toString();
+  const encodedUnitId = encodeURIComponent(unitId);
+  const url = queryString
+    ? `/api/unit/${encodedUnitId}/spu?${queryString}`
+    : `/api/unit/${encodedUnitId}/spu`;
+
   const response = await axiosForBackend({
-    url: `/api/unit/${unitId}/spu?${params.toString()}`,
+    url,
     method: 'GET',
   });
   return response.data;
@@ -101,8 +114,14 @@ export async function getUnitExceptions(
   if (startDate) params.append('startDate', startDate);
   if (endDate) params.append('endDate', endDate);
 
+  const queryString = params.toString();
+  const encodedUnitId = encodeURIComponent(unitId);
+  const url = queryString
+    ? `/api/unit/${encodedUnitId}/exceptions?${queryString}`
+    : `/api/unit/${encodedUnitId}/exceptions`;
+
   const response = await axiosForBackend({
-    url: `/api/unit/${unitId}/exceptions?${params.toString()}`,
+    url,
     method: 'GET',
   });
   return response.data;
@@ -117,8 +136,14 @@ export async function getUnitTrend(
   if (startDate) params.append('startDate', startDate);
   if (endDate) params.append('endDate', endDate);
 
+  const queryString = params.toString();
+  const encodedUnitId = encodeURIComponent(unitId);
+  const url = queryString
+    ? `/api/unit/${encodedUnitId}/trend?${queryString}`
+    : `/api/unit/${encodedUnitId}/trend`;
+
   const response = await axiosForBackend({
-    url: `/api/unit/${unitId}/trend?${params.toString()}`,
+    url,
     method: 'GET',
   });
   return response.data;
@@ -161,11 +186,9 @@ export async function validateUpload(body: {
   return response.data;
 }
 
-export async function confirmImport(body: {
-  importRecordId: string;
-  type: 'bom' | 'report' | 'attendance';
-  rows: Record<string, unknown>[];
-}): Promise<UploadConfirmResponse> {
+export async function confirmImport(
+  body: UploadConfirmRequest
+): Promise<UploadConfirmResponse> {
   const response = await axiosForBackend({
     url: '/api/data/upload/confirm',
     method: 'POST',

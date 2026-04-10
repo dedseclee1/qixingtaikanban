@@ -23,8 +23,14 @@ export const OverviewFilter = ({
   onDateChange,
   onRefresh,
 }: OverviewFilterProps) => {
-  const [localStartDate, setLocalStartDate] = useState<Date | undefined>();
-  const [localEndDate, setLocalEndDate] = useState<Date | undefined>();
+  const [localStartDate, setLocalStartDate] = useState<Date | undefined>(
+    startDate ? new Date(startDate) : undefined
+  );
+  const [localEndDate, setLocalEndDate] = useState<Date | undefined>(
+    endDate ? new Date(endDate) : undefined
+  );
+  const [startOpen, setStartOpen] = useState(false);
+  const [endOpen, setEndOpen] = useState(false);
 
   useEffect(() => {
     if (!startDate) {
@@ -35,9 +41,22 @@ export const OverviewFilter = ({
     }
   }, []);
 
+  useEffect(() => {
+    if (startDate) {
+      setLocalStartDate(new Date(startDate));
+    }
+  }, [startDate]);
+
+  useEffect(() => {
+    if (endDate) {
+      setLocalEndDate(new Date(endDate));
+    }
+  }, [endDate]);
+
   const handleStartDateChange = (date: Date | undefined) => {
     if (date) {
       setLocalStartDate(date);
+      setStartOpen(false);
       onDateChange(format(date, 'yyyy-MM-dd'), endDate || format(date, 'yyyy-MM-dd'));
     }
   };
@@ -45,6 +64,7 @@ export const OverviewFilter = ({
   const handleEndDateChange = (date: Date | undefined) => {
     if (date) {
       setLocalEndDate(date);
+      setEndOpen(false);
       onDateChange(startDate || format(date, 'yyyy-MM-dd'), format(date, 'yyyy-MM-dd'));
     }
   };
@@ -75,7 +95,7 @@ export const OverviewFilter = ({
     <div className="flex flex-wrap items-center gap-3 p-4 bg-card border border-border rounded-sm">
       <div className="flex items-center gap-2">
         <span className="text-sm text-muted-foreground">开始日期</span>
-        <Popover>
+        <Popover open={startOpen} onOpenChange={setStartOpen}>
           <PopoverTrigger asChild>
             <Button
               variant="outline"
@@ -93,7 +113,6 @@ export const OverviewFilter = ({
               mode="single"
               selected={localStartDate}
               onSelect={handleStartDateChange}
-              initialFocus
             />
           </PopoverContent>
         </Popover>
@@ -101,7 +120,7 @@ export const OverviewFilter = ({
 
       <div className="flex items-center gap-2">
         <span className="text-sm text-muted-foreground">结束日期</span>
-        <Popover>
+        <Popover open={endOpen} onOpenChange={setEndOpen}>
           <PopoverTrigger asChild>
             <Button
               variant="outline"
@@ -119,7 +138,6 @@ export const OverviewFilter = ({
               mode="single"
               selected={localEndDate}
               onSelect={handleEndDateChange}
-              initialFocus
             />
           </PopoverContent>
         </Popover>

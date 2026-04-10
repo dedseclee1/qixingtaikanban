@@ -1,6 +1,7 @@
 import { useState, useCallback, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import * as XLSX from 'xlsx';
+import { toast } from 'sonner';
 import {
   downloadTemplate,
   validateUpload,
@@ -66,24 +67,25 @@ const IMPORT_TYPES = [
 ] as const;
 
 const BOM_HEADER_MAP: Record<string, string> = {
+  // 中文表头映射
   'SPU': 'spu',
   'SKU': 'sku',
   'BOM层级': 'bom_level',
-  '子物料编码': 'sub_material_code',
+  '子项物料编码': 'sub_material_code',
   '物料名称': 'material_name',
   '规格型号': 'spec_model',
+  '物料属性': 'material_property',
   'BOM版本': 'bom_version',
   '数据状态': 'data_status',
   '单位': 'unit',
   '用量': 'dosage',
-  '物料属性': 'material_property',
+  '用量:分母': 'dosage_denominator',
   '子项类型': 'sub_type',
-  '是否跳层': 'is_skip',
   '标准用量': 'standard_dosage',
   '实际数量': 'actual_quantity',
   '辅助属性': 'auxiliary_attr',
   '用量类型': 'dosage_type',
-  '用量:分母': 'dosage_denominator',
+  '是否跳层': 'is_skip',
   '固定损耗': 'fixed_loss',
   '变动损耗率': 'variable_loss_rate',
   '替代策略': 'replacement_strategy',
@@ -92,18 +94,50 @@ const BOM_HEADER_MAP: Record<string, string> = {
   '生效日期': 'effective_date',
   '失效日期': 'expiry_date',
   '备注': 'remark',
-  '是否有联产品': 'has_by_product',
+  '存在联副产品': 'has_by_product',
   '最小订货量': 'min_order_quantity',
-  '标准分子用量': 'standard_sub_dosage',
-  '实际分子用量': 'actual_sub_dosage',
+  '标准子项用量(不考虑精度)': 'standard_sub_dosage',
+  '实际子项用量(不考虑精度)': 'actual_sub_dosage',
+  // 英文表头映射（兼容旧模板）
+  'spu': 'spu',
+  'sku': 'sku',
+  'bom_level': 'bom_level',
+  'sub_material_code': 'sub_material_code',
+  'material_name': 'material_name',
+  'spec_model': 'spec_model',
+  'material_property': 'material_property',
+  'bom_version': 'bom_version',
+  'data_status': 'data_status',
+  'unit': 'unit',
+  'dosage': 'dosage',
+  'dosage_denominator': 'dosage_denominator',
+  'sub_type': 'sub_type',
+  'standard_dosage': 'standard_dosage',
+  'actual_quantity': 'actual_quantity',
+  'auxiliary_attr': 'auxiliary_attr',
+  'dosage_type': 'dosage_type',
+  'is_skip': 'is_skip',
+  'fixed_loss': 'fixed_loss',
+  'variable_loss_rate': 'variable_loss_rate',
+  'replacement_strategy': 'replacement_strategy',
+  'replacement_method': 'replacement_method',
+  'replacement_main': 'replacement_main',
+  'effective_date': 'effective_date',
+  'expiry_date': 'expiry_date',
+  'remark': 'remark',
+  'has_by_product': 'has_by_product',
+  'min_order_quantity': 'min_order_quantity',
+  'standard_sub_dosage': 'standard_sub_dosage',
+  'actual_sub_dosage': 'actual_sub_dosage',
 };
 
 const REPORT_HEADER_MAP: Record<string, string> = {
-  '报工编号': 'report_no',
+  // 中文表头映射
+  '报工单号': 'report_no',
   '报工时间': 'report_time',
   '生产订单号': 'production_order_no',
   '派工单号': 'dispatch_order_no',
-  '产品编码': 'product_code',
+  '产品料号': 'product_code',
   '产品名称': 'product_name',
   '规格型号': 'spec_model',
   '工序编号': 'process_no',
@@ -112,13 +146,31 @@ const REPORT_HEADER_MAP: Record<string, string> = {
   '工位名称': 'station_name',
   '合格数量': 'qualified_quantity',
   '不合格数量': 'unqualified_quantity',
-  '报工人工号': 'report_employee_no',
-  '报工人姓名': 'employee_name',
+  '报工员工': 'report_employee_no',
+  '员工姓名': 'employee_name',
   '周转箱号': 'turnover_box_no',
   '周转箱记录号': 'turnover_box_record_no',
+  // 英文表头映射（兼容旧模板）
+  'report_no': 'report_no',
+  'report_time': 'report_time',
+  'production_order_no': 'production_order_no',
+  'dispatch_order_no': 'dispatch_order_no',
+  'product_code': 'product_code',
+  'product_name': 'product_name',
+  'process_no': 'process_no',
+  'process_name': 'process_name',
+  'station_code': 'station_code',
+  'station_name': 'station_name',
+  'qualified_quantity': 'qualified_quantity',
+  'unqualified_quantity': 'unqualified_quantity',
+  'report_employee_no': 'report_employee_no',
+  'employee_name': 'employee_name',
+  'turnover_box_no': 'turnover_box_no',
+  'turnover_box_record_no': 'turnover_box_record_no',
 };
 
 const ATTENDANCE_HEADER_MAP: Record<string, string> = {
+  // 中文表头映射
   '业务日期': 'business_date',
   '班次': 'shift',
   '员工工号': 'employee_no',
@@ -132,6 +184,20 @@ const ATTENDANCE_HEADER_MAP: Record<string, string> = {
   '下班时间': 'off_duty_time',
   '班组': 'team',
   '备注': 'remark',
+  // 英文表头映射（兼容旧模板）
+  'business_date': 'business_date',
+  'shift': 'shift',
+  'employee_no': 'employee_no',
+  'employee_name': 'employee_name',
+  'belong_unit': 'belong_unit',
+  'actual_attend_unit': 'actual_attend_unit',
+  'actual_attend_spu': 'actual_attend_spu',
+  'attendance_status': 'attendance_status',
+  'is_counted': 'is_counted',
+  'on_duty_time': 'on_duty_time',
+  'off_duty_time': 'off_duty_time',
+  'team': 'team',
+  'remark': 'remark',
 };
 
 const HEADER_MAPS: Record<string, Record<string, string>> = {
@@ -198,6 +264,8 @@ const DataManagementPage = () => {
     const file = e.target.files?.[0];
     if (file) {
       setSelectedFile(file);
+      setParsedRows([]);
+      setValidationResult(null);
       parseExcel(file);
     }
   };
@@ -212,15 +280,20 @@ const DataManagementPage = () => {
         const worksheet = workbook.Sheets[sheetName];
         const json = XLSX.utils.sheet_to_json<string[]>(worksheet, { header: 1 });
         const headers = json[0];
+        logger.debug('Excel表头', { headers, sheetName });
         const headerMap = HEADER_MAPS[uploadType];
-        const rows = json.slice(1).map((row) => {
+        const rows = json.slice(1).map((row, idx) => {
           const obj: Record<string, unknown> = {};
           headers.forEach((header, index) => {
             const fieldName = headerMap?.[header] ?? header;
             obj[fieldName] = row[index];
           });
+          if (idx < 3) {
+            logger.debug(`第${idx + 1}行数据`, obj);
+          }
           return obj;
         });
+        logger.debug('解析完成', { totalRows: rows.length });
         setParsedRows(rows);
       } catch (err) {
         logger.error('解析Excel失败', err);
@@ -256,17 +329,68 @@ const DataManagementPage = () => {
 
     setImporting(true);
     try {
-      const result = await confirmImport({
+      logger.debug('开始导入', {
         importRecordId: validationResult.importRecordId,
         type: uploadType,
-        rows: parsedRows,
+        rowCount: parsedRows.length,
       });
-      setImportResult(result);
+
+      // 大数据分批发送，每批1000条
+      const BATCH_SIZE = 1000;
+      const totalRows = parsedRows.length;
+      let totalSuccess = 0;
+      let totalFailed = 0;
+
+      for (let i = 0; i < totalRows; i += BATCH_SIZE) {
+        const batch = parsedRows.slice(i, i + BATCH_SIZE);
+        const isLastBatch = i + BATCH_SIZE >= totalRows;
+
+        logger.debug(`发送第${Math.floor(i / BATCH_SIZE) + 1}批数据`, {
+          batchSize: batch.length,
+          start: i,
+          end: Math.min(i + BATCH_SIZE, totalRows),
+        });
+
+        const result = await confirmImport({
+          importRecordId: validationResult.importRecordId,
+          type: uploadType,
+          rows: batch,
+          isLastBatch,
+          batchIndex: Math.floor(i / BATCH_SIZE),
+        });
+
+        totalSuccess += result.successCount || batch.length;
+        totalFailed += result.failedCount || 0;
+
+        // 显示进度
+        if (totalRows > BATCH_SIZE) {
+          toast.info(`导入进度: ${Math.min(i + BATCH_SIZE, totalRows)}/${totalRows}`);
+        }
+      }
+
+      logger.debug('导入完成', { totalSuccess, totalFailed });
+      setImportResult({
+        success: totalFailed === 0,
+        importRecordId: validationResult.importRecordId,
+        status: 'success',
+        totalCount: totalRows,
+        successCount: totalSuccess,
+        failedCount: totalFailed,
+        skippedCount: 0,
+        ambiguityCount: 0,
+      });
       setShowConfirmDialog(false);
       setShowResultDialog(true);
       fetchRecords();
+      toast.success(`成功导入 ${totalSuccess} 条数据`);
     } catch (err) {
-      logger.error('导入失败', err);
+      const errorMsg = err instanceof Error ? err.message : '导入失败，请稍后重试';
+      logger.error('导入失败', {
+        error: errorMsg,
+        importRecordId: validationResult?.importRecordId,
+        rowCount: parsedRows.length,
+      });
+      toast.error(`导入失败: ${errorMsg}`);
     } finally {
       setImporting(false);
     }
@@ -322,7 +446,12 @@ const DataManagementPage = () => {
               <span className="text-sm text-muted-foreground">导入类型</span>
               <Select
                 value={uploadType}
-                onValueChange={(v) => setUploadType(v as typeof uploadType)}
+                onValueChange={(v) => {
+                  setUploadType(v as typeof uploadType);
+                  setSelectedFile(null);
+                  setParsedRows([]);
+                  setValidationResult(null);
+                }}
               >
                 <SelectTrigger className="w-[160px]">
                   <SelectValue />

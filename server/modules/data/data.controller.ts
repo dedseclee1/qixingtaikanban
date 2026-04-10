@@ -75,12 +75,16 @@ export class DataController {
       importRecordId: string;
       type: ImportType;
       rows: Record<string, unknown>[];
+      isLastBatch?: boolean;
+      batchIndex?: number;
     }
   ): Promise<UploadConfirmResponse> {
     return this.dataService.confirmImport(
       body.importRecordId,
       body.type,
-      body.rows
+      body.rows,
+      body.isLastBatch,
+      body.batchIndex
     );
   }
 
@@ -92,5 +96,18 @@ export class DataController {
     const page = parseInt(pageStr, 10) || 1;
     const pageSize = Math.min(parseInt(pageSizeStr, 10) || 20, 100);
     return this.dataService.getImportRecords(page, pageSize);
+  }
+
+  @Post('summarize')
+  @NeedLogin()
+  async summarizeData(
+    @Body() body: { type: ImportType; importBatchId?: string }
+  ): Promise<{ success: boolean; message: string }> {
+    try {
+      await this.dataService.summarizeData(body.type, body.importBatchId || '');
+      return { success: true, message: '数据汇总已触发' };
+    } catch (err) {
+      return { success: false, message: String(err) };
+    }
   }
 }
