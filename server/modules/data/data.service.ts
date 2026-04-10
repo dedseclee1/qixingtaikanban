@@ -702,19 +702,23 @@ export class DataService {
   }
 
   private mapStationToUnit(stationCode: string | null, processName: string | null): string | null {
-    const name = (stationCode || processName || '').trim();
-    for (const unit of PRODUCTION_UNITS) {
-      if (name.includes(unit) || unit.includes(name)) return unit;
-    }
-    if (name.includes('下料') || name.includes('切割')) return '下料';
-    if (name.includes('焊')) return '焊接';
-    if (name.includes('CNC') || name.includes('数控') || name.includes('机加')) return 'CNC';
-    if (name.includes('打磨') || name.includes('抛光')) return '打磨';
-    if (name.includes('喷') || name.includes('涂') || name.includes('粉')) return '喷粉';
-    if (name.includes('溜') || name.includes('绕')) return '溜丝';
-    if (name.includes('T1')) return 'T1线';
-    if (name.includes('T2')) return 'T2线';
-    if (name.includes('T3')) return 'T3线';
+    const station = (stationCode || '').trim();
+    const process = (processName || '').trim();
+
+    // 1. 按工序名称 + 工位编码组合优先映射
+    if (process === '骑行台-包装' && station.includes('T1')) return 'T1线';
+    if (process === '骑行台-包装' && station.includes('T2')) return 'T2线';
+    if (process === '骑行台-包装' && station.includes('T3')) return 'T3线';
+
+    // 2. 按工序名称映射
+    if (process === '焊接1') return '焊接';
+    if (process === '铣1') return 'CNC';
+    if (process === '打磨1') return '打磨';
+    if (process === '喷粉1') return '喷粉';
+    if (process === '骑行台-管套组装') return '溜丝';
+    if (process === '骑行台-主梁挑选攻丝') return '溜丝';
+
+    // 无法匹配
     return null;
   }
 
