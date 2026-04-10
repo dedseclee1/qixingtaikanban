@@ -1,0 +1,481 @@
+import { useState, useCallback, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
+import * as XLSX from 'xlsx';
+import {
+  downloadTemplate,
+  validateUpload,
+  confirmImport,
+  getImportRecords,
+} from '@client/src/api';
+import {
+  Card,
+  CardHeader,
+  CardTitle,
+  CardContent,
+  CardDescription,
+} from '@/components/ui/card';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { Alert, AlertTitle, AlertDescription } from '@/components/ui/alert';
+import { Empty, EmptyHeader, EmptyMedia, EmptyTitle, EmptyDescription } from '@/components/ui/empty';
+import { Spinner } from '@/components/ui/spinner';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
+  Download,
+  Upload,
+  FileSpreadsheet,
+  AlertCircle,
+  CheckCircle,
+  AlertTriangle,
+  RefreshCw,
+  ChevronRight,
+} from 'lucide-react';
+import { logger } from '@lark-apaas/client-toolkit/logger';
+import type {
+  ImportRecordItem,
+  UploadValidateResponse,
+  UploadConfirmResponse,
+} from '@shared/api.interface';
+
+const IMPORT_TYPES = [
+  { key: 'bom', label: 'BOM数据', description: '导入产品BOM结构数据' },
+  { key: 'report', label: '报工数据', description: '导入生产报工记录' },
+  { key: 'attendance', label: '出勤数据', description: '导入员工出勤记录' },
+] as const;
+
+const getStatusBadge = (status: string) => {
+  switch (status) {
+    case 'success':
+      return <Badge className="bg-status-ok">成功</Badge>;
+    case 'failed':
+      return <Badge className="bg-status-error">失败</Badge>;
+    case 'uploading':
+      return <Badge variant="outline">上传中</Badge>;
+    case 'validating':
+      return <Badge variant="outline">校验中</Badge>;
+    default:
+      return <Badge variant="secondary">未知</Badge>;
+  }
+};
+
+const DataManagementPage = () => {
+  const navigate = useNavigate();
+  const [records, setRecords] = useState<ImportRecordItem[]>([]);
+  const [recordsLoading, setRecordsLoading] = useState(true);
+  const [uploadType, setUploadType] = useState<'bom' | 'report' | 'attendance'>('bom');
+  const [coverMode, setCoverMode] = useState<'full' | 'date' | 'append'>('full');
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [parsedRows, setParsedRows] = useState<Record<string, unknown>[]>([]);
+  const [validating, setValidating] = useState(false);
+  const [validationResult, setValidationResult] = useState<UploadValidateResponse | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [importResult, setImportResult] = useState<UploadConfirmResponse | null>(null);
+  const [showConfirmDialog, setShowConfirmDialog] = useState(false);
+  const [showResultDialog, setShowResultDialog] = useState(false);
+
+  const fetchRecords = useCallback(async () => {
+    setRecordsLoading(true);
+    try {
+      const res = await getImportRecords(1, 50);
+      setRecords(res.items);
+    } catch (err) {
+      logger.error('获取导入记录失败', err);
+    } finally {
+      setRecordsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchRecords();
+  }, [fetchRecords]);
+
+  const handleDownloadTemplate = async (type: 'bom' | 'report' | 'attendance') => {
+    try {
+      await downloadTemplate(type);
+    } catch (err) {
+      logger.error('下载模板失败', err);
+    }
+  };
+
+  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      setSelectedFile(file);
+      parseExcel(file);
+    }
+  };
+
+  const parseExcel = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      try {
+        const data = e.target?.result;
+        const workbook = XLSX.read(data, { type: 'array' });
+        const sheetName = workbook.SheetNames[0];
+        const worksheet = workbook.Sheets[sheetName];
+        const json = XLSX.utils.sheet_to_json<string[]>(worksheet, { header: 1 });
+        const headers = json[0];
+        const rows = json.slice(1).map((row) => {
+          const obj: Record<string, unknown> = {};
+          headers.forEach((header, index) => {
+            obj[header] = row[index];
+          });
+          return obj;
+        });
+        setParsedRows(rows);
+      } catch (err) {
+        logger.error('解析Excel失败', err);
+      }
+    };
+    reader.readAsArrayBuffer(file);
+  };
+
+  const handleValidate = async () => {
+    if (!selectedFile || parsedRows.length === 0) return;
+
+    setValidating(true);
+    try {
+      const result = await validateUpload({
+        fileName: selectedFile.name,
+        type: uploadType,
+        coverMode,
+        totalRows: parsedRows.length,
+      });
+      setValidationResult(result);
+      if (result.status === 'success') {
+        setShowConfirmDialog(true);
+      }
+    } catch (err) {
+      logger.error('校验失败', err);
+    } finally {
+      setValidating(false);
+    }
+  };
+
+  const handleConfirmImport = async () => {
+    if (!validationResult) return;
+
+    setImporting(true);
+    try {
+      const result = await confirmImport({
+        importRecordId: validationResult.importRecordId,
+        type: uploadType,
+        rows: parsedRows,
+      });
+      setImportResult(result);
+      setShowConfirmDialog(false);
+      setShowResultDialog(true);
+      fetchRecords();
+    } catch (err) {
+      logger.error('导入失败', err);
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const handleGoToAmbiguity = () => {
+    navigate('/ambiguity-split');
+  };
+
+  return (
+    <div className="flex flex-col gap-4 max-w-[1600px]">
+      <Card className="border border-border">
+        <CardHeader>
+          <CardTitle className="text-base font-semibold">模板下载</CardTitle>
+          <CardDescription>下载标准导入模板，按模板格式准备数据</CardDescription>
+        </CardHeader>
+        <CardContent className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          {IMPORT_TYPES.map((type) => (
+            <div
+              key={type.key}
+              className="flex items-center justify-between p-4 border border-border rounded-sm"
+            >
+              <div className="flex items-center gap-3">
+                <FileSpreadsheet className="h-8 w-8 text-primary" />
+                <div>
+                  <div className="font-medium">{type.label}</div>
+                  <div className="text-xs text-muted-foreground">
+                    {type.description}
+                  </div>
+                </div>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => handleDownloadTemplate(type.key)}
+              >
+                <Download className="mr-1 h-4 w-4" />
+                下载
+              </Button>
+            </div>
+          ))}
+        </CardContent>
+      </Card>
+
+      <Card className="border border-border">
+        <CardHeader>
+          <CardTitle className="text-base font-semibold">数据导入</CardTitle>
+          <CardDescription>上传Excel文件导入数据</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="flex flex-wrap gap-4">
+            <div className="flex items-center gap-2">
+              <span className="text-sm text-muted-foreground">导入类型</span>
+              <Select
+                value={uploadType}
+                onValueChange={(v) => setUploadType(v as typeof uploadType)}
+              >
+                <SelectTrigger className="w-[160px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {IMPORT_TYPES.map((type) => (
+                    <SelectItem key={type.key} value={type.key}>
+                      {type.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <span className="text-sm text-muted-foreground">覆盖模式</span>
+              <Select
+                value={coverMode}
+                onValueChange={(v) => setCoverMode(v as typeof coverMode)}
+              >
+                <SelectTrigger className="w-[160px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="full">全量覆盖</SelectItem>
+                  <SelectItem value="date">按日期覆盖</SelectItem>
+                  <SelectItem value="append">增量导入</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          <div className="border-2 border-dashed border-border rounded-sm p-8 text-center">
+            <input
+              type="file"
+              accept=".xlsx,.xls"
+              onChange={handleFileSelect}
+              className="hidden"
+              id="file-upload"
+            />
+            <label htmlFor="file-upload" className="cursor-pointer">
+              <div className="flex flex-col items-center gap-2">
+                <Upload className="h-8 w-8 text-muted-foreground" />
+                <span className="text-sm font-medium">
+                  {selectedFile ? selectedFile.name : '点击选择或拖拽Excel文件至此'}
+                </span>
+                <span className="text-xs text-muted-foreground">
+                  支持 .xlsx, .xls 格式文件
+                </span>
+              </div>
+            </label>
+          </div>
+
+          {selectedFile && (
+            <div className="flex justify-between items-center">
+              <span className="text-sm text-muted-foreground">
+                共 {parsedRows.length} 行数据
+              </span>
+              <Button onClick={handleValidate} disabled={validating}>
+                {validating ? <Spinner className="mr-2 h-4 w-4" /> : null}
+                开始导入
+              </Button>
+            </div>
+          )}
+
+          {validationResult && validationResult.status === 'failed' && (
+            <Alert variant="destructive">
+              <AlertCircle className="h-4 w-4" />
+              <AlertTitle>校验失败</AlertTitle>
+              <AlertDescription>{validationResult.failedReason}</AlertDescription>
+            </Alert>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card className="border border-border">
+        <CardHeader className="flex flex-row items-center justify-between">
+          <div>
+            <CardTitle className="text-base font-semibold">导入记录</CardTitle>
+            <CardDescription>查看历史导入记录和结果</CardDescription>
+          </div>
+          <Button variant="outline" size="sm" onClick={fetchRecords}>
+            <RefreshCw className="mr-1 h-4 w-4" />
+            刷新
+          </Button>
+        </CardHeader>
+        <CardContent>
+          {recordsLoading ? (
+            <div className="flex justify-center py-8">
+              <Spinner className="h-6 w-6" />
+            </div>
+          ) : records.length === 0 ? (
+            <Empty>
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <FileSpreadsheet className="size-6" />
+                </EmptyMedia>
+                <EmptyTitle>暂无导入记录</EmptyTitle>
+                <EmptyDescription>导入数据后将在此显示记录</EmptyDescription>
+              </EmptyHeader>
+            </Empty>
+          ) : (
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>文件名</TableHead>
+                    <TableHead>类型</TableHead>
+                    <TableHead>时间</TableHead>
+                    <TableHead>状态</TableHead>
+                    <TableHead className="text-right">总记录</TableHead>
+                    <TableHead className="text-right">成功</TableHead>
+                    <TableHead className="text-right">失败</TableHead>
+                    <TableHead className="text-right">歧义</TableHead>
+                    <TableHead></TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {records.map((record) => (
+                    <TableRow key={record.id}>
+                      <TableCell className="max-w-[200px] truncate">
+                        {record.fileName}
+                      </TableCell>
+                      <TableCell>
+                        {record.importType === 'bom'
+                          ? 'BOM'
+                          : record.importType === 'report'
+                          ? '报工'
+                          : '出勤'}
+                      </TableCell>
+                      <TableCell className="text-xs">
+                        {new Date(record.importTime).toLocaleString()}
+                      </TableCell>
+                      <TableCell>{getStatusBadge(record.status)}</TableCell>
+                      <TableCell className="text-right">{record.totalCount}</TableCell>
+                      <TableCell className="text-right">{record.successCount}</TableCell>
+                      <TableCell className="text-right">{record.failedCount}</TableCell>
+                      <TableCell className="text-right">
+                        {record.ambiguityCount > 0 ? (
+                          <Badge
+                            variant="outline"
+                            className="border-status-warn text-status-warn cursor-pointer"
+                            onClick={handleGoToAmbiguity}
+                          >
+                            {record.ambiguityCount}
+                          </Badge>
+                        ) : (
+                          0
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        {record.ambiguityCount > 0 && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={handleGoToAmbiguity}
+                          >
+                            处理
+                            <ChevronRight className="ml-1 h-3 w-3" />
+                          </Button>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <Dialog open={showConfirmDialog} onOpenChange={setShowConfirmDialog}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>确认导入</DialogTitle>
+            <DialogDescription>
+              即将导入 {parsedRows.length} 条数据，导入后不可撤销，是否继续？
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShowConfirmDialog(false)}>
+              取消
+            </Button>
+            <Button onClick={handleConfirmImport} disabled={importing}>
+              {importing && <Spinner className="mr-2 h-4 w-4" />}
+              确认导入
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={showResultDialog} onOpenChange={setShowResultDialog}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              {importResult?.success ? (
+                <>
+                  <CheckCircle className="h-5 w-5 text-status-ok" />
+                  导入成功
+                </>
+              ) : (
+                <>
+                  <AlertTriangle className="h-5 w-5 text-status-warn" />
+                  导入完成
+                </>
+              )}
+            </DialogTitle>
+            <DialogDescription>
+              <div className="space-y-2 mt-2">
+                <div>总记录数: {importResult?.totalCount}</div>
+                <div>成功: {importResult?.successCount}</div>
+                <div>失败: {importResult?.failedCount}</div>
+                {importResult?.ambiguityCount && importResult.ambiguityCount > 0 && (
+                  <div className="flex items-center gap-2">
+                    <span>映射歧义: {importResult.ambiguityCount}</span>
+                    <Button variant="outline" size="sm" onClick={handleGoToAmbiguity}>
+                      前往处理
+                    </Button>
+                  </div>
+                )}
+              </div>
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button onClick={() => setShowResultDialog(false)}>关闭</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+};
+
+export default DataManagementPage;
