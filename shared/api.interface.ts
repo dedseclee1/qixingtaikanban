@@ -81,6 +81,14 @@ export interface UnitTrendItem {
   status: UnitStatus;
 }
 
+export interface UploadValidateRequest {
+  fileName: string;
+  type: ImportType;
+  coverMode: CoverMode;
+  totalRows: number;
+  fileData?: string; // base64编码的Excel文件数据
+}
+
 export interface UploadValidateResponse {
   importRecordId: string;
   status: ImportStatus;
@@ -88,6 +96,14 @@ export interface UploadValidateResponse {
   failedCount: number;
   failedReason?: string;
   validationErrors?: Array<{ row: number; message: string }>;
+}
+
+export interface UploadConfirmRequest {
+  importRecordId: string;
+  type: ImportType;
+  rows: Record<string, unknown>[];
+  isLastBatch?: boolean;
+  batchIndex?: number;
 }
 
 export interface UploadConfirmResponse {

@@ -13,6 +13,7 @@ import type {
   AmbiguitySplitResponse,
   UploadValidateResponse,
   UploadConfirmResponse,
+  UploadConfirmRequest,
 } from '@shared/api.interface';
 
 export async function getOverviewStats(
@@ -161,11 +162,9 @@ export async function validateUpload(body: {
   return response.data;
 }
 
-export async function confirmImport(body: {
-  importRecordId: string;
-  type: 'bom' | 'report' | 'attendance';
-  rows: Record<string, unknown>[];
-}): Promise<UploadConfirmResponse> {
+export async function confirmImport(
+  body: UploadConfirmRequest
+): Promise<UploadConfirmResponse> {
   const response = await axiosForBackend({
     url: '/api/data/upload/confirm',
     method: 'POST',

@@ -254,10 +254,12 @@ export class DataService {
   async confirmImport(
     importRecordId: string,
     type: ImportType,
-    rows: Record<string, unknown>[]
+    rows: Record<string, unknown>[],
+    isLastBatch?: boolean,
+    batchIndex?: number
   ): Promise<UploadConfirmResponse> {
     this.logger.log(
-      `开始导入确认: type=${type}, importRecordId=${importRecordId}, rows=${rows.length}`
+      `开始导入确认: type=${type}, importRecordId=${importRecordId}, rows=${rows.length}, batchIndex=${batchIndex ?? 0}, isLastBatch=${isLastBatch ?? true}`
     );
     let successCount = 0;
     let failedCount = 0;
@@ -383,26 +385,31 @@ export class DataService {
       }
     }
 
-    try {
-      this.logger.log(
-        `更新导入记录: importRecordId=${importRecordId}, successCount=${successCount}, failedCount=${failedCount}`
-      );
-      await this.db
-        .update(importRecord)
-        .set({
-          status: 'success',
-          totalCount: rows.length,
-          successCount,
-          failedCount,
-          skippedCount: 0,
-          ambiguityCount,
-        })
-        .where(eq(importRecord.id, importRecordId));
-    } catch (updateErr) {
-      this.logger.error(
-        `更新导入记录失败: importRecordId=${importRecordId}, error=${updateErr instanceof Error ? updateErr.stack : String(updateErr)}`
-      );
-      throw updateErr;
+    // 只在最后一批或单批导入时更新导入记录统计
+    const shouldUpdateRecord = isLastBatch !== false;
+
+    if (shouldUpdateRecord) {
+      try {
+        this.logger.log(
+          `更新导入记录: importRecordId=${importRecordId}, successCount=${successCount}, failedCount=${failedCount}`
+        );
+        await this.db
+          .update(importRecord)
+          .set({
+            status: 'success',
+            totalCount: rows.length,
+            successCount,
+            failedCount,
+            skippedCount: 0,
+            ambiguityCount,
+          })
+          .where(eq(importRecord.id, importRecordId));
+      } catch (updateErr) {
+        this.logger.error(
+          `更新导入记录失败: importRecordId=${importRecordId}, error=${updateErr instanceof Error ? updateErr.stack : String(updateErr)}`
+        );
+        throw updateErr;
+      }
     }
 
     return {

@@ -75,12 +75,16 @@ export class DataController {
       importRecordId: string;
       type: ImportType;
       rows: Record<string, unknown>[];
+      isLastBatch?: boolean;
+      batchIndex?: number;
     }
   ): Promise<UploadConfirmResponse> {
     return this.dataService.confirmImport(
       body.importRecordId,
       body.type,
-      body.rows
+      body.rows,
+      body.isLastBatch,
+      body.batchIndex
     );
   }
 

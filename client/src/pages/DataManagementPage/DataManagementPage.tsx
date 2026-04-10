@@ -334,16 +334,55 @@ const DataManagementPage = () => {
         type: uploadType,
         rowCount: parsedRows.length,
       });
-      const result = await confirmImport({
+
+      // 大数据分批发送，每批1000条
+      const BATCH_SIZE = 1000;
+      const totalRows = parsedRows.length;
+      let totalSuccess = 0;
+      let totalFailed = 0;
+
+      for (let i = 0; i < totalRows; i += BATCH_SIZE) {
+        const batch = parsedRows.slice(i, i + BATCH_SIZE);
+        const isLastBatch = i + BATCH_SIZE >= totalRows;
+
+        logger.debug(`发送第${Math.floor(i / BATCH_SIZE) + 1}批数据`, {
+          batchSize: batch.length,
+          start: i,
+          end: Math.min(i + BATCH_SIZE, totalRows),
+        });
+
+        const result = await confirmImport({
+          importRecordId: validationResult.importRecordId,
+          type: uploadType,
+          rows: batch,
+          isLastBatch,
+          batchIndex: Math.floor(i / BATCH_SIZE),
+        });
+
+        totalSuccess += result.successCount || batch.length;
+        totalFailed += result.failedCount || 0;
+
+        // 显示进度
+        if (totalRows > BATCH_SIZE) {
+          toast.info(`导入进度: ${Math.min(i + BATCH_SIZE, totalRows)}/${totalRows}`);
+        }
+      }
+
+      logger.debug('导入完成', { totalSuccess, totalFailed });
+      setImportResult({
+        success: totalFailed === 0,
         importRecordId: validationResult.importRecordId,
-        type: uploadType,
-        rows: parsedRows,
+        status: 'success',
+        totalCount: totalRows,
+        successCount: totalSuccess,
+        failedCount: totalFailed,
+        skippedCount: 0,
+        ambiguityCount: 0,
       });
-      logger.debug('导入成功', result);
-      setImportResult(result);
       setShowConfirmDialog(false);
       setShowResultDialog(true);
       fetchRecords();
+      toast.success(`成功导入 ${totalSuccess} 条数据`);
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : '导入失败，请稍后重试';
       logger.error('导入失败', {
