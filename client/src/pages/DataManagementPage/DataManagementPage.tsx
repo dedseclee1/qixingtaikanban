@@ -133,11 +133,11 @@ const BOM_HEADER_MAP: Record<string, string> = {
 
 const REPORT_HEADER_MAP: Record<string, string> = {
   // 中文表头映射
-  '报工编号': 'report_no',
+  '报工单号': 'report_no',
   '报工时间': 'report_time',
   '生产订单号': 'production_order_no',
   '派工单号': 'dispatch_order_no',
-  '产品编码': 'product_code',
+  '产品料号': 'product_code',
   '产品名称': 'product_name',
   '规格型号': 'spec_model',
   '工序编号': 'process_no',
@@ -146,8 +146,8 @@ const REPORT_HEADER_MAP: Record<string, string> = {
   '工位名称': 'station_name',
   '合格数量': 'qualified_quantity',
   '不合格数量': 'unqualified_quantity',
-  '报工人工号': 'report_employee_no',
-  '报工人姓名': 'employee_name',
+  '报工员工': 'report_employee_no',
+  '员工姓名': 'employee_name',
   '周转箱号': 'turnover_box_no',
   '周转箱记录号': 'turnover_box_record_no',
   // 英文表头映射（兼容旧模板）

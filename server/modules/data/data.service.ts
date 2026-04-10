@@ -131,6 +131,9 @@ const ATTENDANCE_HEADER_MAP: Record<string, string> = {
   '班次': 'shift',
   '员工工号': 'employee_no',
   '员工姓名': 'employee_name',
+  // 向后兼容旧模板（使用简化的表头）
+  '工号': 'employee_no',
+  '姓名': 'employee_name',
   '所属单元': 'belong_unit',
   '实际出勤单元': 'actual_attend_unit',
   '实际出勤SPU': 'actual_attend_spu',
@@ -236,8 +239,8 @@ export class DataService {
     const ATTENDANCE_TEMPLATE_HEADERS = [
       '业务日期',
       '班次',
-      '工号',
-      '姓名',
+      '员工工号',
+      '员工姓名',
       '归属单元',
       '实际出勤单元',
       '实际出勤SPU',
