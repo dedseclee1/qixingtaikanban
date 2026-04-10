@@ -561,7 +561,11 @@ export class DataService {
 
     if (records.length === 0) return;
 
-    const unitDataMap = new Map<string, { reportQuantity: number; spuSet: Set<string> }>();
+    // 存储单元级汇总和 SPU 级汇总（按 SPU 分别累加）
+    const unitDataMap = new Map<
+      string,
+      { reportQuantity: number; spuQuantityMap: Map<string, number> }
+    >();
 
     for (const record of records) {
       if (!record.reportTime) continue;
@@ -577,11 +581,16 @@ export class DataService {
 
       if (existing) {
         existing.reportQuantity += qty;
-        if (spu) existing.spuSet.add(spu);
+        if (spu) {
+          const currentQty = existing.spuQuantityMap.get(spu) ?? 0;
+          existing.spuQuantityMap.set(spu, currentQty + qty);
+        }
       } else {
+        const spuQuantityMap = new Map<string, number>();
+        if (spu) spuQuantityMap.set(spu, qty);
         unitDataMap.set(key, {
           reportQuantity: qty,
-          spuSet: spu ? new Set([spu]) : new Set(),
+          spuQuantityMap,
         });
       }
     }
@@ -589,10 +598,12 @@ export class DataService {
     for (const [key, data] of unitDataMap) {
       const [dateStr, unit] = key.split('|');
 
+      // 写入单元级汇总（所有 SPU 合计）
       await this.upsertUnitSummary(dateStr, unit, null, null, data.reportQuantity, 0);
 
-      for (const spu of data.spuSet) {
-        await this.upsertUnitSummary(dateStr, unit, spu, null, data.reportQuantity, 0);
+      // 写入 SPU 级汇总（每个 SPU 各自的数量）
+      for (const [spu, spuQty] of data.spuQuantityMap) {
+        await this.upsertUnitSummary(dateStr, unit, spu, null, spuQty, 0);
       }
     }
 
@@ -613,7 +624,11 @@ export class DataService {
 
     if (records.length === 0) return;
 
-    const unitDataMap = new Map<string, { employees: Set<string>; spuSet: Set<string> }>();
+    // 存储单元级和 SPU 级出勤员工（按 SPU 分别统计）
+    const unitDataMap = new Map<
+      string,
+      { employees: Set<string>; spuEmployeeMap: Map<string, Set<string>> }
+    >();
 
     for (const record of records) {
       if (!record.isCounted || !record.businessDate) continue;
@@ -627,11 +642,22 @@ export class DataService {
 
       if (existing) {
         if (record.employeeNo) existing.employees.add(record.employeeNo);
-        if (record.actualAttendSpu) existing.spuSet.add(record.actualAttendSpu);
+        if (record.actualAttendSpu && record.employeeNo) {
+          const spuEmployees = existing.spuEmployeeMap.get(record.actualAttendSpu);
+          if (spuEmployees) {
+            spuEmployees.add(record.employeeNo);
+          } else {
+            existing.spuEmployeeMap.set(record.actualAttendSpu, new Set([record.employeeNo]));
+          }
+        }
       } else {
+        const spuEmployeeMap = new Map<string, Set<string>>();
+        if (record.actualAttendSpu && record.employeeNo) {
+          spuEmployeeMap.set(record.actualAttendSpu, new Set([record.employeeNo]));
+        }
         unitDataMap.set(key, {
           employees: record.employeeNo ? new Set([record.employeeNo]) : new Set(),
-          spuSet: record.actualAttendSpu ? new Set([record.actualAttendSpu]) : new Set(),
+          spuEmployeeMap,
         });
       }
     }
@@ -640,10 +666,12 @@ export class DataService {
       const [dateStr, unit] = key.split('|');
       const attendanceCount = data.employees.size;
 
+      // 写入单元级汇总（所有员工合计）
       await this.upsertUnitSummary(dateStr, unit, null, null, 0, attendanceCount);
 
-      for (const spu of data.spuSet) {
-        await this.upsertUnitSummary(dateStr, unit, spu, null, 0, attendanceCount);
+      // 写入 SPU 级汇总（每个 SPU 各自的出勤人数）
+      for (const [spu, spuEmployees] of data.spuEmployeeMap) {
+        await this.upsertUnitSummary(dateStr, unit, spu, null, 0, spuEmployees.size);
       }
     }
 
