@@ -1,18 +1,19 @@
-import React from 'react';
 import { Route, Routes } from 'react-router-dom';
-
-// This is a temporary placeholder component from spark-framework
-import { Welcome } from '@lark-apaas/client-toolkit/components/Welcome';
-
 import Layout from './components/Layout';
 import NotFound from './pages/NotFound/NotFound';
+import OverviewPage from './pages/OverviewPage/OverviewPage';
+import UnitDetailPage from './pages/UnitDetailPage/UnitDetailPage';
+import DataManagementPage from './pages/DataManagementPage/DataManagementPage';
+import AmbiguitySplitPage from './pages/AmbiguitySplitPage/AmbiguitySplitPage';
 
 const RoutesComponent = () => {
   return (
     <Routes>
       <Route element={<Layout />}>
-        {/* This Welcome component should be replaced with the actual home page content */}
-        <Route index element={<Welcome />} />
+        <Route index element={<OverviewPage />} />
+        <Route path="unit/:unitId" element={<UnitDetailPage />} />
+        <Route path="data-management" element={<DataManagementPage />} />
+        <Route path="ambiguity-split" element={<AmbiguitySplitPage />} />
       </Route>
       <Route path="*" element={<NotFound />} />
     </Routes>
