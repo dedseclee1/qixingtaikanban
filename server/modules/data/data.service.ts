@@ -271,6 +271,14 @@ export class DataService {
             bomLevel = isNaN(parsed) ? null : parsed;
           }
 
+          // 清理extraData，移除undefined值确保JSON可序列化
+          const extraData: Record<string, unknown> = {};
+          for (const [key, value] of Object.entries(row)) {
+            if (value !== undefined) {
+              extraData[key] = value;
+            }
+          }
+
           return {
             importBatchId: importRecordId,
             spu: (row.spu as string) || null,
@@ -285,13 +293,15 @@ export class DataService {
             dosage: row.dosage ? parseFloat(String(row.dosage)) : null,
             subType: (row.sub_type as string) || null,
             isSkip: row.is_skip === '是' || row.is_skip === true,
-            extraData: row,
+            extraData,
           };
         });
         await this.db.insert(rawBom).values(bomRows);
         successCount = bomRows.length;
       } catch (err) {
-        this.logger.error(`BOM批量导入失败: ${String(err)}`);
+        this.logger.error(
+          `BOM批量导入失败: ${err instanceof Error ? err.stack : String(err)}`
+        );
         failedCount = rows.length;
       }
     } else if (type === 'report') {
