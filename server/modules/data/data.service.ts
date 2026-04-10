@@ -261,37 +261,35 @@ export class DataService {
     let ambiguityCount = 0;
 
     if (type === 'bom') {
-      for (const row of rows) {
-        try {
-          await this.db.insert(rawBom).values({
-            importBatchId: importRecordId,
-            spu: (row.spu as string) || null,
-            sku: (row.sku as string) || null,
-            bomLevel: row.bom_level ? parseInt(String(row.bom_level), 10) : null,
-            subMaterialCode: (row.sub_material_code as string) || null,
-            materialName: (row.material_name as string) || null,
-            specModel: (row.spec_model as string) || null,
-            bomVersion: (row.bom_version as string) || null,
-            dataStatus: (row.data_status as string) || null,
-            unit: (row.unit as string) || null,
-            dosage: row.dosage ? parseFloat(String(row.dosage)) : null,
-            subType: (row.sub_type as string) || null,
-            isSkip: row.is_skip === '是' || row.is_skip === true,
-            extraData: row,
-          });
-          successCount++;
-        } catch (err) {
-          this.logger.error(`BOM导入行失败: ${String(err)}`);
-          failedCount++;
-        }
+      try {
+        const bomRows = rows.map((row) => ({
+          importBatchId: importRecordId,
+          spu: (row.spu as string) || null,
+          sku: (row.sku as string) || null,
+          bomLevel: row.bom_level ? parseInt(String(row.bom_level), 10) : null,
+          subMaterialCode: (row.sub_material_code as string) || null,
+          materialName: (row.material_name as string) || null,
+          specModel: (row.spec_model as string) || null,
+          bomVersion: (row.bom_version as string) || null,
+          dataStatus: (row.data_status as string) || null,
+          unit: (row.unit as string) || null,
+          dosage: row.dosage ? parseFloat(String(row.dosage)) : null,
+          subType: (row.sub_type as string) || null,
+          isSkip: row.is_skip === '是' || row.is_skip === true,
+          extraData: row,
+        }));
+        await this.db.insert(rawBom).values(bomRows);
+        successCount = bomRows.length;
+      } catch (err) {
+        this.logger.error(`BOM批量导入失败: ${String(err)}`);
+        failedCount = rows.length;
       }
     } else if (type === 'report') {
-      for (const row of rows) {
-        try {
+      try {
+        const reportRows = rows.map((row) => {
           const productCode = (row.product_code as string) || '';
           const mappingStatus = productCode ? 'success' : 'failed';
-
-          await this.db.insert(rawReport).values({
+          return {
             importBatchId: importRecordId,
             reportNo: (row.report_no as string) || null,
             productCode,
@@ -306,35 +304,38 @@ export class DataService {
             productionUnit: null,
             mappingStatus,
             extraData: row,
-          });
-          successCount++;
-        } catch (err) {
-          this.logger.error(`报工导入行失败: ${String(err)}`);
-          failedCount++;
-        }
+          };
+        });
+        await this.db.insert(rawReport).values(reportRows);
+        successCount = reportRows.length;
+      } catch (err) {
+        this.logger.error(`报工批量导入失败: ${String(err)}`);
+        failedCount = rows.length;
       }
     } else if (type === 'attendance') {
-      for (const row of rows) {
-        try {
-          await this.db.insert(rawAttendance).values({
-            importBatchId: importRecordId,
-            businessDate: (row.business_date as string) || null,
-            shift: (row.shift as string) || null,
-            employeeNo: (row.employee_no as string) || null,
-            employeeName: (row.employee_name as string) || null,
-            belongUnit: (row.belong_unit as string) || null,
-            actualAttendUnit: (row.actual_attend_unit as string) || null,
-            actualAttendSpu: (row.actual_attend_spu as string) || null,
-            attendanceStatus: (row.attendance_status as string) || null,
-            isCounted: row.is_counted === '是' || row.is_counted === true,
-            normalizedUnit: (row.actual_attend_unit as string) || (row.belong_unit as string) || null,
-            extraData: row,
-          });
-          successCount++;
-        } catch (err) {
-          this.logger.error(`出勤导入行失败: ${String(err)}`);
-          failedCount++;
-        }
+      try {
+        const attendanceRows = rows.map((row) => ({
+          importBatchId: importRecordId,
+          businessDate: (row.business_date as string) || null,
+          shift: (row.shift as string) || null,
+          employeeNo: (row.employee_no as string) || null,
+          employeeName: (row.employee_name as string) || null,
+          belongUnit: (row.belong_unit as string) || null,
+          actualAttendUnit: (row.actual_attend_unit as string) || null,
+          actualAttendSpu: (row.actual_attend_spu as string) || null,
+          attendanceStatus: (row.attendance_status as string) || null,
+          isCounted: row.is_counted === '是' || row.is_counted === true,
+          normalizedUnit:
+            (row.actual_attend_unit as string) ||
+            (row.belong_unit as string) ||
+            null,
+          extraData: row,
+        }));
+        await this.db.insert(rawAttendance).values(attendanceRows);
+        successCount = attendanceRows.length;
+      } catch (err) {
+        this.logger.error(`出勤批量导入失败: ${String(err)}`);
+        failedCount = rows.length;
       }
     }
 
