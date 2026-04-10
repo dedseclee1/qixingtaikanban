@@ -1,5 +1,5 @@
 import { Injectable, Inject, Logger, BadRequestException } from '@nestjs/common';
-import { eq, desc, sql } from 'drizzle-orm';
+import { eq, desc, sql, inArray } from 'drizzle-orm';
 import * as XLSX from 'xlsx';
 import {
   DRIZZLE_DATABASE,
@@ -12,6 +12,7 @@ import {
   importRecord,
   ambiguitySplitResult,
   unitSummary,
+  bomMapping,
 } from '@server/database/schema';
 import { PRODUCTION_UNITS } from '@server/common/constants/production-units';
 import type {
@@ -595,6 +596,25 @@ export class DataService {
       }
     }
 
+    // 批量查询所有涉及的 SPU 名称
+    const allSpus = new Set<string>();
+    for (const data of unitDataMap.values()) {
+      for (const spu of data.spuQuantityMap.keys()) {
+        allSpus.add(spu);
+      }
+    }
+
+    const spuNameMap = new Map<string, string>();
+    if (allSpus.size > 0) {
+      const spuNames = await this.db
+        .select({ spu: bomMapping.spu, spuName: bomMapping.spuName })
+        .from(bomMapping)
+        .where(inArray(bomMapping.spu, [...allSpus]));
+      for (const item of spuNames) {
+        if (item.spu) spuNameMap.set(item.spu, item.spuName || item.spu);
+      }
+    }
+
     for (const [key, data] of unitDataMap) {
       const [dateStr, unit] = key.split('|');
 
@@ -603,7 +623,8 @@ export class DataService {
 
       // 写入 SPU 级汇总（每个 SPU 各自的数量）
       for (const [spu, spuQty] of data.spuQuantityMap) {
-        await this.upsertUnitSummary(dateStr, unit, spu, null, spuQty, 0);
+        const spuName = spuNameMap.get(spu) || spu;
+        await this.upsertUnitSummary(dateStr, unit, spu, spuName, spuQty, 0);
       }
     }
 
@@ -662,6 +683,25 @@ export class DataService {
       }
     }
 
+    // 批量查询所有涉及的 SPU 名称
+    const allSpus = new Set<string>();
+    for (const data of unitDataMap.values()) {
+      for (const spu of data.spuEmployeeMap.keys()) {
+        allSpus.add(spu);
+      }
+    }
+
+    const spuNameMap = new Map<string, string>();
+    if (allSpus.size > 0) {
+      const spuNames = await this.db
+        .select({ spu: bomMapping.spu, spuName: bomMapping.spuName })
+        .from(bomMapping)
+        .where(inArray(bomMapping.spu, [...allSpus]));
+      for (const item of spuNames) {
+        if (item.spu) spuNameMap.set(item.spu, item.spuName || item.spu);
+      }
+    }
+
     for (const [key, data] of unitDataMap) {
       const [dateStr, unit] = key.split('|');
       const attendanceCount = data.employees.size;
@@ -671,7 +711,8 @@ export class DataService {
 
       // 写入 SPU 级汇总（每个 SPU 各自的出勤人数）
       for (const [spu, spuEmployees] of data.spuEmployeeMap) {
-        await this.upsertUnitSummary(dateStr, unit, spu, null, 0, spuEmployees.size);
+        const spuName = spuNameMap.get(spu) || spu;
+        await this.upsertUnitSummary(dateStr, unit, spu, spuName, 0, spuEmployees.size);
       }
     }
 
