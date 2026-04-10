@@ -175,10 +175,50 @@ export class DataService {
       throw new BadRequestException('不支持的导入类型');
     }
 
-    // 只提取中文表头（键不全小写的是中文表头映射）
-    const headers = Object.keys(headerMap).filter(
-      (key) => key !== key.toLowerCase()
-    );
+    // 定义BOM模板字段顺序
+    const BOM_TEMPLATE_HEADERS = [
+      'SPU',
+      'SKU',
+      'BOM层级',
+      '子项物料编码',
+      '物料名称',
+      '规格型号',
+      '物料属性',
+      'BOM版本',
+      '数据状态',
+      '单位',
+      '用量',
+      '用量:分母',
+      '子项类型',
+      '标准用量',
+      '实际数量',
+      '辅助属性',
+      '用量类型',
+      '是否跳层',
+      '固定损耗',
+      '变动损耗率',
+      '替代策略',
+      '替代方式',
+      '替代主料',
+      '生效日期',
+      '失效日期',
+      '备注',
+      '存在联副产品',
+      '最小订货量',
+      '标准子项用量(不考虑精度)',
+      '实际子项用量(不考虑精度)',
+    ];
+
+    let headers: string[];
+    if (type === 'bom') {
+      headers = BOM_TEMPLATE_HEADERS;
+    } else {
+      // 其他类型使用原始映射的键（只保留中文表头）
+      headers = Object.keys(headerMap).filter(
+        (key) => key !== key.toLowerCase()
+      );
+    }
+
     const wb = XLSX.utils.book_new();
     const ws = XLSX.utils.aoa_to_sheet([headers]);
     XLSX.utils.book_append_sheet(wb, ws, 'Sheet1');
