@@ -1,6 +1,7 @@
 import { useState, useCallback, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import * as XLSX from 'xlsx';
+import { toast } from 'sonner';
 import {
   downloadTemplate,
   validateUpload,
@@ -344,12 +345,13 @@ const DataManagementPage = () => {
       setShowResultDialog(true);
       fetchRecords();
     } catch (err) {
+      const errorMsg = err instanceof Error ? err.message : '导入失败，请稍后重试';
       logger.error('导入失败', {
-        error: err instanceof Error ? err.message : String(err),
+        error: errorMsg,
         importRecordId: validationResult?.importRecordId,
         rowCount: parsedRows.length,
       });
-      throw err;
+      toast.error(`导入失败: ${errorMsg}`);
     } finally {
       setImporting(false);
     }

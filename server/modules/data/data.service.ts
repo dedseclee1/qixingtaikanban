@@ -299,7 +299,14 @@ export class DataService {
             extraData,
           };
         });
-        await this.db.insert(rawBom).values(bomRows);
+
+        // 分批插入，每批500条避免内存问题
+        const BATCH_SIZE = 500;
+        for (let i = 0; i < bomRows.length; i += BATCH_SIZE) {
+          const batch = bomRows.slice(i, i + BATCH_SIZE);
+          await this.db.insert(rawBom).values(batch);
+          this.logger.debug(`BOM分批插入: ${i + batch.length}/${bomRows.length}`);
+        }
         successCount = bomRows.length;
       } catch (err) {
         this.logger.error(
@@ -329,7 +336,14 @@ export class DataService {
             extraData: row,
           };
         });
-        await this.db.insert(rawReport).values(reportRows);
+
+        // 分批插入，每批500条
+        const BATCH_SIZE = 500;
+        for (let i = 0; i < reportRows.length; i += BATCH_SIZE) {
+          const batch = reportRows.slice(i, i + BATCH_SIZE);
+          await this.db.insert(rawReport).values(batch);
+          this.logger.debug(`报工分批插入: ${i + batch.length}/${reportRows.length}`);
+        }
         successCount = reportRows.length;
       } catch (err) {
         this.logger.error(`报工批量导入失败: ${String(err)}`);
@@ -354,7 +368,14 @@ export class DataService {
             null,
           extraData: row,
         }));
-        await this.db.insert(rawAttendance).values(attendanceRows);
+
+        // 分批插入，每批500条
+        const BATCH_SIZE = 500;
+        for (let i = 0; i < attendanceRows.length; i += BATCH_SIZE) {
+          const batch = attendanceRows.slice(i, i + BATCH_SIZE);
+          await this.db.insert(rawAttendance).values(batch);
+          this.logger.debug(`出勤分批插入: ${i + batch.length}/${attendanceRows.length}`);
+        }
         successCount = attendanceRows.length;
       } catch (err) {
         this.logger.error(`出勤批量导入失败: ${String(err)}`);
