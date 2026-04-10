@@ -368,7 +368,7 @@ export class DataService {
         const reportRows = rows.map((row) => {
           const productCode = (row.product_code as string) || '';
           const mappingStatus = productCode ? 'success' : 'failed';
-          
+
           // 解析报工时间
           let reportTime: Date | null = null;
           if (row.report_time) {
@@ -377,21 +377,26 @@ export class DataService {
               reportTime = parsedDate;
             }
           }
-          
+
+          // 根据工位编码和工序名称计算生产单元
+          const stationCode = (row.station_code as string) || null;
+          const processName = (row.process_name as string) || null;
+          const productionUnit = this.mapStationToUnit(stationCode, processName);
+
           return {
             importBatchId: importRecordId,
             reportNo: (row.report_no as string) || null,
             reportTime,
             productCode,
             productName: (row.product_name as string) || null,
-            processName: (row.process_name as string) || null,
-            stationCode: (row.station_code as string) || null,
+            processName,
+            stationCode,
             qualifiedQuantity: row.qualified_quantity
               ? parseInt(String(row.qualified_quantity), 10)
               : 0,
             employeeNo: (row.report_employee_no as string) || null,
             employeeName: (row.employee_name as string) || null,
-            productionUnit: null,
+            productionUnit,
             mappingStatus,
             extraData: row,
           };
