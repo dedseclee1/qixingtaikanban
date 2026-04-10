@@ -86,12 +86,12 @@ const BOM_HEADER_MAP: Record<string, string> = {
 };
 
 const REPORT_HEADER_MAP: Record<string, string> = {
-  // 中文表头映射
-  '报工编号': 'report_no',
+  // 中文表头映射（与用户模板一致）
+  '报工单号': 'report_no',
   '报工时间': 'report_time',
   '生产订单号': 'production_order_no',
   '派工单号': 'dispatch_order_no',
-  '产品编码': 'product_code',
+  '产品料号': 'product_code',
   '产品名称': 'product_name',
   '规格型号': 'spec_model',
   '工序编号': 'process_no',
@@ -100,8 +100,8 @@ const REPORT_HEADER_MAP: Record<string, string> = {
   '工位名称': 'station_name',
   '合格数量': 'qualified_quantity',
   '不合格数量': 'unqualified_quantity',
-  '报工人工号': 'report_employee_no',
-  '报工人姓名': 'employee_name',
+  '报工员工': 'report_employee_no',
+  '员工姓名': 'employee_name',
   '周转箱号': 'turnover_box_no',
   '周转箱记录号': 'turnover_box_record_no',
   // 英文表头映射（兼容旧模板）
@@ -209,9 +209,51 @@ export class DataService {
       '实际子项用量(不考虑精度)',
     ];
 
+    // 定义报工模板字段顺序
+    const REPORT_TEMPLATE_HEADERS = [
+      '报工单号',
+      '报工时间',
+      '生产订单号',
+      '派工单号',
+      '产品料号',
+      '产品名称',
+      '规格型号',
+      '工序编号',
+      '工序名称',
+      '工位编码',
+      '工位名称',
+      '合格数量',
+      '不合格数量',
+      '报工员工',
+      '员工姓名',
+      '周转箱号',
+      '周转箱记录号',
+    ];
+
+    // 定义出勤模板字段顺序
+    const ATTENDANCE_TEMPLATE_HEADERS = [
+      '业务日期',
+      '班次',
+      '工号',
+      '姓名',
+      '归属单元',
+      '实际出勤单元',
+      '实际出勤SPU',
+      '计入出勤',
+      '上班打卡时间',
+      '下班打卡时间',
+      '出勤状态',
+      '班组',
+      '备注',
+    ];
+
     let headers: string[];
     if (type === 'bom') {
       headers = BOM_TEMPLATE_HEADERS;
+    } else if (type === 'report') {
+      headers = REPORT_TEMPLATE_HEADERS;
+    } else if (type === 'attendance') {
+      headers = ATTENDANCE_TEMPLATE_HEADERS;
     } else {
       // 其他类型使用原始映射的键（只保留中文表头）
       headers = Object.keys(headerMap).filter(
