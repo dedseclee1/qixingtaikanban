@@ -562,10 +562,25 @@ export class DataService {
 
     if (records.length === 0) return;
 
+    // 批量查询 productCode -> spu/spuName 映射
+    const productCodes = [...new Set(records.map(r => r.productCode).filter(Boolean))];
+    const productSpuMap = new Map<string, { spu: string; spuName: string }>();
+    if (productCodes.length > 0) {
+      const mappings = await this.db
+        .select({ productCode: bomMapping.productCode, spu: bomMapping.spu, spuName: bomMapping.spuName })
+        .from(bomMapping)
+        .where(inArray(bomMapping.productCode, productCodes));
+      for (const item of mappings) {
+        if (item.productCode) {
+          productSpuMap.set(item.productCode, { spu: item.spu, spuName: item.spuName || item.spu });
+        }
+      }
+    }
+
     // 存储单元级汇总和 SPU 级汇总（按 SPU 分别累加）
     const unitDataMap = new Map<
       string,
-      { reportQuantity: number; spuQuantityMap: Map<string, number> }
+      { reportQuantity: number; spuQuantityMap: Map<string, { spu: string; spuName: string; qty: number }> }
     >();
 
     for (const record of records) {
@@ -578,40 +593,29 @@ export class DataService {
       const key = `${dateStr}|${unit}`;
       const existing = unitDataMap.get(key);
       const qty = record.qualifiedQuantity ?? 0;
-      const spu = this.getProductSpu(record.productCode, record.mappingStatus);
+
+      // 从 bom_mapping 映射获取 spu 和 spuName
+      const mapped = record.mappingStatus === 'success' && record.productCode
+        ? productSpuMap.get(record.productCode)
+        : null;
 
       if (existing) {
         existing.reportQuantity += qty;
-        if (spu) {
-          const currentQty = existing.spuQuantityMap.get(spu) ?? 0;
-          existing.spuQuantityMap.set(spu, currentQty + qty);
+        if (mapped) {
+          const current = existing.spuQuantityMap.get(mapped.spu);
+          if (current) {
+            current.qty += qty;
+          } else {
+            existing.spuQuantityMap.set(mapped.spu, { spu: mapped.spu, spuName: mapped.spuName, qty });
+          }
         }
       } else {
-        const spuQuantityMap = new Map<string, number>();
-        if (spu) spuQuantityMap.set(spu, qty);
+        const spuQuantityMap = new Map<string, { spu: string; spuName: string; qty: number }>();
+        if (mapped) spuQuantityMap.set(mapped.spu, { spu: mapped.spu, spuName: mapped.spuName, qty });
         unitDataMap.set(key, {
           reportQuantity: qty,
           spuQuantityMap,
         });
-      }
-    }
-
-    // 批量查询所有涉及的 SPU 名称
-    const allSpus = new Set<string>();
-    for (const data of unitDataMap.values()) {
-      for (const spu of data.spuQuantityMap.keys()) {
-        allSpus.add(spu);
-      }
-    }
-
-    const spuNameMap = new Map<string, string>();
-    if (allSpus.size > 0) {
-      const spuNames = await this.db
-        .select({ spu: bomMapping.spu, spuName: bomMapping.spuName })
-        .from(bomMapping)
-        .where(inArray(bomMapping.spu, [...allSpus]));
-      for (const item of spuNames) {
-        if (item.spu) spuNameMap.set(item.spu, item.spuName || item.spu);
       }
     }
 
@@ -622,9 +626,8 @@ export class DataService {
       await this.upsertUnitSummary(dateStr, unit, null, null, data.reportQuantity, 0);
 
       // 写入 SPU 级汇总（每个 SPU 各自的数量）
-      for (const [spu, spuQty] of data.spuQuantityMap) {
-        const spuName = spuNameMap.get(spu) || spu;
-        await this.upsertUnitSummary(dateStr, unit, spu, spuName, spuQty, 0);
+      for (const item of data.spuQuantityMap.values()) {
+        await this.upsertUnitSummary(dateStr, unit, item.spu, item.spuName, item.qty, 0);
       }
     }
 
@@ -793,11 +796,6 @@ export class DataService {
 
   private mapAttendanceUnitToUnit(unitName: string | null): string | null {
     return this.mapStationToUnit(unitName, null);
-  }
-
-  private getProductSpu(productCode: string | null, mappingStatus: string | null): string | null {
-    if (mappingStatus === 'success' && productCode) return productCode;
-    return null;
   }
 
   private formatDateFromDate(date: Date): string {

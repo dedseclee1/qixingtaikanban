@@ -1,5 +1,5 @@
 import { Injectable, Inject, Logger, BadRequestException } from '@nestjs/common';
-import { and, eq, desc, sql, isNull } from 'drizzle-orm';
+import { and, eq, desc, sql, isNull, inArray } from 'drizzle-orm';
 import {
   DRIZZLE_DATABASE,
   type PostgresJsDatabase,
@@ -8,6 +8,7 @@ import {
   ambiguitySplitResult,
   unitSummary,
   rawReport,
+  bomMapping,
 } from '@server/database/schema';
 import type { Request } from 'express';
 import type {
@@ -129,8 +130,21 @@ export class AmbiguityService {
     const productionUnit = ambiguity[0].productionUnit;
 
     if (businessDate && productionUnit) {
+      // 批量查询所有 spu 对应的真实 spuName
+      const spus = [...new Set(splitDetails.map(d => d.spu))];
+      const spuNameMap = new Map<string, string>();
+      if (spus.length > 0) {
+        const spuRows = await this.db
+          .select({ spu: bomMapping.spu, spuName: bomMapping.spuName })
+          .from(bomMapping)
+          .where(inArray(bomMapping.spu, spus));
+        for (const item of spuRows) {
+          if (item.spu) spuNameMap.set(item.spu, item.spuName || item.spu);
+        }
+      }
+
       for (const detail of splitDetails) {
-        const spuName = `SPU-${detail.spu}`;
+        const spuName = spuNameMap.get(detail.spu) || detail.spu;
 
         await this.db
           .insert(unitSummary)
