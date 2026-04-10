@@ -6,6 +6,7 @@ import { GlobalExceptionFilter } from './common/filters/exception.filter';
 import { ViewModule } from './modules/view/view.module';
 import { OverviewModule } from './modules/overview/overview.module';
 import { UnitModule } from './modules/unit/unit.module';
+import { DataModule } from './modules/data/data.module';
 
 @Module({
   imports: [
@@ -15,6 +16,7 @@ import { UnitModule } from './modules/unit/unit.module';
     // Place all business modules here.Do NOT add fallback modules here.
     OverviewModule,
     UnitModule,
+    DataModule,
     // ====== @route-section: business-modules END ======
 
     // ⚠️ @route-order: last
