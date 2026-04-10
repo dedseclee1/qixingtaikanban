@@ -262,22 +262,32 @@ export class DataService {
 
     if (type === 'bom') {
       try {
-        const bomRows = rows.map((row) => ({
-          importBatchId: importRecordId,
-          spu: (row.spu as string) || null,
-          sku: (row.sku as string) || null,
-          bomLevel: row.bom_level ? parseInt(String(row.bom_level), 10) : null,
-          subMaterialCode: (row.sub_material_code as string) || null,
-          materialName: (row.material_name as string) || null,
-          specModel: (row.spec_model as string) || null,
-          bomVersion: (row.bom_version as string) || null,
-          dataStatus: (row.data_status as string) || null,
-          unit: (row.unit as string) || null,
-          dosage: row.dosage ? parseFloat(String(row.dosage)) : null,
-          subType: (row.sub_type as string) || null,
-          isSkip: row.is_skip === '是' || row.is_skip === true,
-          extraData: row,
-        }));
+        const bomRows = rows.map((row) => {
+          // 处理bom_level: "0" -> 0, ".1" -> 1, "..2" -> 2
+          let bomLevel: number | null = null;
+          if (row.bom_level != null && row.bom_level !== '') {
+            const levelStr = String(row.bom_level).replace(/^\.+/, '');
+            const parsed = parseInt(levelStr, 10);
+            bomLevel = isNaN(parsed) ? null : parsed;
+          }
+
+          return {
+            importBatchId: importRecordId,
+            spu: (row.spu as string) || null,
+            sku: (row.sku as string) || null,
+            bomLevel,
+            subMaterialCode: (row.sub_material_code as string) || null,
+            materialName: (row.material_name as string) || null,
+            specModel: (row.spec_model as string) || null,
+            bomVersion: (row.bom_version as string) || null,
+            dataStatus: (row.data_status as string) || null,
+            unit: (row.unit as string) || null,
+            dosage: row.dosage ? parseFloat(String(row.dosage)) : null,
+            subType: (row.sub_type as string) || null,
+            isSkip: row.is_skip === '是' || row.is_skip === true,
+            extraData: row,
+          };
+        });
         await this.db.insert(rawBom).values(bomRows);
         successCount = bomRows.length;
       } catch (err) {
