@@ -65,6 +65,81 @@ const IMPORT_TYPES = [
   { key: 'attendance', label: '出勤数据', description: '导入员工出勤记录' },
 ] as const;
 
+const BOM_HEADER_MAP: Record<string, string> = {
+  'SPU': 'spu',
+  'SKU': 'sku',
+  'BOM层级': 'bom_level',
+  '子物料编码': 'sub_material_code',
+  '物料名称': 'material_name',
+  '规格型号': 'spec_model',
+  'BOM版本': 'bom_version',
+  '数据状态': 'data_status',
+  '单位': 'unit',
+  '用量': 'dosage',
+  '物料属性': 'material_property',
+  '子项类型': 'sub_type',
+  '是否跳层': 'is_skip',
+  '标准用量': 'standard_dosage',
+  '实际数量': 'actual_quantity',
+  '辅助属性': 'auxiliary_attr',
+  '用量类型': 'dosage_type',
+  '用量:分母': 'dosage_denominator',
+  '固定损耗': 'fixed_loss',
+  '变动损耗率': 'variable_loss_rate',
+  '替代策略': 'replacement_strategy',
+  '替代方式': 'replacement_method',
+  '替代主料': 'replacement_main',
+  '生效日期': 'effective_date',
+  '失效日期': 'expiry_date',
+  '备注': 'remark',
+  '是否有联产品': 'has_by_product',
+  '最小订货量': 'min_order_quantity',
+  '标准分子用量': 'standard_sub_dosage',
+  '实际分子用量': 'actual_sub_dosage',
+};
+
+const REPORT_HEADER_MAP: Record<string, string> = {
+  '报工编号': 'report_no',
+  '报工时间': 'report_time',
+  '生产订单号': 'production_order_no',
+  '派工单号': 'dispatch_order_no',
+  '产品编码': 'product_code',
+  '产品名称': 'product_name',
+  '规格型号': 'spec_model',
+  '工序编号': 'process_no',
+  '工序名称': 'process_name',
+  '工位编码': 'station_code',
+  '工位名称': 'station_name',
+  '合格数量': 'qualified_quantity',
+  '不合格数量': 'unqualified_quantity',
+  '报工人工号': 'report_employee_no',
+  '报工人姓名': 'employee_name',
+  '周转箱号': 'turnover_box_no',
+  '周转箱记录号': 'turnover_box_record_no',
+};
+
+const ATTENDANCE_HEADER_MAP: Record<string, string> = {
+  '业务日期': 'business_date',
+  '班次': 'shift',
+  '员工工号': 'employee_no',
+  '员工姓名': 'employee_name',
+  '所属单元': 'belong_unit',
+  '实际出勤单元': 'actual_attend_unit',
+  '实际出勤SPU': 'actual_attend_spu',
+  '出勤状态': 'attendance_status',
+  '是否计入': 'is_counted',
+  '上班时间': 'on_duty_time',
+  '下班时间': 'off_duty_time',
+  '班组': 'team',
+  '备注': 'remark',
+};
+
+const HEADER_MAPS: Record<string, Record<string, string>> = {
+  bom: BOM_HEADER_MAP,
+  report: REPORT_HEADER_MAP,
+  attendance: ATTENDANCE_HEADER_MAP,
+};
+
 const getStatusBadge = (status: string) => {
   switch (status) {
     case 'success':
@@ -137,10 +212,12 @@ const DataManagementPage = () => {
         const worksheet = workbook.Sheets[sheetName];
         const json = XLSX.utils.sheet_to_json<string[]>(worksheet, { header: 1 });
         const headers = json[0];
+        const headerMap = HEADER_MAPS[uploadType];
         const rows = json.slice(1).map((row) => {
           const obj: Record<string, unknown> = {};
           headers.forEach((header, index) => {
-            obj[header] = row[index];
+            const fieldName = headerMap?.[header] ?? header;
+            obj[fieldName] = row[index];
           });
           return obj;
         });
