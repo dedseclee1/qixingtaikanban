@@ -175,9 +175,9 @@ export class DataService {
       throw new BadRequestException('不支持的导入类型');
     }
 
-    // 只提取中文表头（包含中文字符的键）
-    const headers = Object.keys(headerMap).filter((key) =>
-      /[\u4e00-\u9fa5]/.test(key)
+    // 只提取中文表头（键不全小写的是中文表头映射）
+    const headers = Object.keys(headerMap).filter(
+      (key) => key !== key.toLowerCase()
     );
     const wb = XLSX.utils.book_new();
     const ws = XLSX.utils.aoa_to_sheet([headers]);
