@@ -7,6 +7,7 @@ import { ViewModule } from './modules/view/view.module';
 import { OverviewModule } from './modules/overview/overview.module';
 import { UnitModule } from './modules/unit/unit.module';
 import { DataModule } from './modules/data/data.module';
+import { AmbiguityModule } from './modules/ambiguity/ambiguity.module';
 
 @Module({
   imports: [
@@ -17,6 +18,7 @@ import { DataModule } from './modules/data/data.module';
     OverviewModule,
     UnitModule,
     DataModule,
+    AmbiguityModule,
     // ====== @route-section: business-modules END ======
 
     // ⚠️ @route-order: last
