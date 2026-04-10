@@ -263,6 +263,8 @@ const DataManagementPage = () => {
     const file = e.target.files?.[0];
     if (file) {
       setSelectedFile(file);
+      setParsedRows([]);
+      setValidationResult(null);
       parseExcel(file);
     }
   };
@@ -277,15 +279,20 @@ const DataManagementPage = () => {
         const worksheet = workbook.Sheets[sheetName];
         const json = XLSX.utils.sheet_to_json<string[]>(worksheet, { header: 1 });
         const headers = json[0];
+        logger.debug('Excel表头', { headers, sheetName });
         const headerMap = HEADER_MAPS[uploadType];
-        const rows = json.slice(1).map((row) => {
+        const rows = json.slice(1).map((row, idx) => {
           const obj: Record<string, unknown> = {};
           headers.forEach((header, index) => {
             const fieldName = headerMap?.[header] ?? header;
             obj[fieldName] = row[index];
           });
+          if (idx < 3) {
+            logger.debug(`第${idx + 1}行数据`, obj);
+          }
           return obj;
         });
+        logger.debug('解析完成', { totalRows: rows.length });
         setParsedRows(rows);
       } catch (err) {
         logger.error('解析Excel失败', err);
@@ -398,7 +405,12 @@ const DataManagementPage = () => {
               <span className="text-sm text-muted-foreground">导入类型</span>
               <Select
                 value={uploadType}
-                onValueChange={(v) => setUploadType(v as typeof uploadType)}
+                onValueChange={(v) => {
+                  setUploadType(v as typeof uploadType);
+                  setSelectedFile(null);
+                  setParsedRows([]);
+                  setValidationResult(null);
+                }}
               >
                 <SelectTrigger className="w-[160px]">
                   <SelectValue />
