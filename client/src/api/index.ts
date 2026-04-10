@@ -70,8 +70,13 @@ export async function getUnitSummary(
   if (startDate) params.append('startDate', startDate);
   if (endDate) params.append('endDate', endDate);
 
+  const queryString = params.toString();
+  const url = queryString
+    ? `/api/unit/${unitId}/summary?${queryString}`
+    : `/api/unit/${unitId}/summary`;
+
   const response = await axiosForBackend({
-    url: `/api/unit/${unitId}/summary?${params.toString()}`,
+    url,
     method: 'GET',
   });
   return response.data;
@@ -86,8 +91,13 @@ export async function getUnitSpuDetails(
   if (startDate) params.append('startDate', startDate);
   if (endDate) params.append('endDate', endDate);
 
+  const queryString = params.toString();
+  const url = queryString
+    ? `/api/unit/${unitId}/spu?${queryString}`
+    : `/api/unit/${unitId}/spu`;
+
   const response = await axiosForBackend({
-    url: `/api/unit/${unitId}/spu?${params.toString()}`,
+    url,
     method: 'GET',
   });
   return response.data;
@@ -102,8 +112,13 @@ export async function getUnitExceptions(
   if (startDate) params.append('startDate', startDate);
   if (endDate) params.append('endDate', endDate);
 
+  const queryString = params.toString();
+  const url = queryString
+    ? `/api/unit/${unitId}/exceptions?${queryString}`
+    : `/api/unit/${unitId}/exceptions`;
+
   const response = await axiosForBackend({
-    url: `/api/unit/${unitId}/exceptions?${params.toString()}`,
+    url,
     method: 'GET',
   });
   return response.data;
@@ -118,8 +133,13 @@ export async function getUnitTrend(
   if (startDate) params.append('startDate', startDate);
   if (endDate) params.append('endDate', endDate);
 
+  const queryString = params.toString();
+  const url = queryString
+    ? `/api/unit/${unitId}/trend?${queryString}`
+    : `/api/unit/${unitId}/trend`;
+
   const response = await axiosForBackend({
-    url: `/api/unit/${unitId}/trend?${params.toString()}`,
+    url,
     method: 'GET',
   });
   return response.data;
