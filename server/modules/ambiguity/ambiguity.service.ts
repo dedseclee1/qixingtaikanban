@@ -144,6 +144,9 @@ export class AmbiguityService {
         }
       }
 
+      // 计算拆分总量，用于更新单元总报工
+      const totalSplitQuantity = splitDetails.reduce((sum, d) => sum + d.quantity, 0);
+
       for (const detail of splitDetails) {
         const spuName = spuNameMap.get(detail.spu) || detail.spu;
 
@@ -180,18 +183,39 @@ export class AmbiguityService {
         }
       }
 
-      await this.db
-        .update(unitSummary)
-        .set({
-          status: 'normal',
-        })
+      // 更新单元总报工（spu 为 null 的行），累加拆分数量
+      const existingUnitSummary = await this.db
+        .select({ id: unitSummary.id, reportQuantity: unitSummary.reportQuantity })
+        .from(unitSummary)
         .where(
           and(
             eq(unitSummary.productionUnit, productionUnit),
             eq(unitSummary.businessDate, businessDate),
             isNull(unitSummary.spu)
           )
-        );
+        )
+        .limit(1);
+
+      if (existingUnitSummary.length > 0) {
+        await this.db
+          .update(unitSummary)
+          .set({
+            reportQuantity: (existingUnitSummary[0].reportQuantity ?? 0) + totalSplitQuantity,
+            status: 'normal',
+          })
+          .where(eq(unitSummary.id, existingUnitSummary[0].id));
+      } else {
+        // 如果不存在单元汇总行，则创建新行
+        await this.db.insert(unitSummary).values({
+          businessDate,
+          productionUnit,
+          spu: null,
+          spuName: null,
+          reportQuantity: totalSplitQuantity,
+          attendanceCount: 0,
+          status: 'normal',
+        });
+      }
     }
 
     await this.db

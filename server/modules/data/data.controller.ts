@@ -112,4 +112,16 @@ export class DataController {
       return { success: false, message: String(err) };
     }
   }
+
+  @Post('rebuild-summary')
+  @NeedLogin()
+  async rebuildUnitSummary(): Promise<{
+    success: boolean;
+    message: string;
+    reportSummaryCount: number;
+    attendanceSummaryCount: number;
+    ambiguitySummaryCount: number;
+  }> {
+    return this.dataService.rebuildUnitSummary();
+  }
 }

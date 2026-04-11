@@ -1193,6 +1193,13 @@ export class DataService {
 
     this.logger.log(`重新汇总出勤数据: 日期 ${dates.join(',')}`);
 
+    // 先清零这些日期的 attendanceCount，避免重复累加
+    await this.db
+      .update(unitSummary)
+      .set({ attendanceCount: 0 })
+      .where(inArray(unitSummary.businessDate, dates));
+    this.logger.log(`已清零 ${dates.join(',')} 的 attendanceCount`);
+
     // 查询这些日期的所有出勤记录
     const records = await this.db
       .select({
@@ -1283,5 +1290,251 @@ export class DataService {
     }
 
     this.logger.log(`出勤数据重新汇总完成: ${unitDataMap.size} 条记录`);
+  }
+
+  /**
+   * 全量重建 unit_summary 表
+   * 基于当前 raw_report、raw_attendance、bom_mapping、ambiguity_split_result 重新生成汇总数据
+   * 用于清理历史脏数据或修复数据不一致问题
+   */
+  async rebuildUnitSummary(): Promise<{
+    success: boolean;
+    message: string;
+    reportSummaryCount: number;
+    attendanceSummaryCount: number;
+    ambiguitySummaryCount: number;
+  }> {
+    this.logger.log('开始全量重建 unit_summary 表');
+
+    try {
+      // 1. 清空 unit_summary 表
+      await this.db.delete(unitSummary);
+      this.logger.log('已清空 unit_summary 表');
+
+      // 2. 重新汇总所有报工数据（只统计 mappingStatus = success 的记录）
+      const reportRecords = await this.db
+        .select({
+          reportTime: rawReport.reportTime,
+          stationCode: rawReport.stationCode,
+          processName: rawReport.processName,
+          qualifiedQuantity: rawReport.qualifiedQuantity,
+          productCode: rawReport.productCode,
+          mappingStatus: rawReport.mappingStatus,
+          importBatchId: rawReport.importBatchId,
+        })
+        .from(rawReport)
+        .where(eq(rawReport.mappingStatus, 'success'));
+
+      // 批量查询 productCode -> spu 映射
+      const productCodes = [...new Set(reportRecords.map(r => r.productCode).filter(Boolean))];
+      const productSpuMap = new Map<string, { spu: string; spuName: string }>();
+      if (productCodes.length > 0) {
+        const mappings = await this.db
+          .select({ productCode: bomMapping.productCode, spu: bomMapping.spu, spuName: bomMapping.spuName })
+          .from(bomMapping)
+          .where(inArray(bomMapping.productCode, productCodes));
+        for (const item of mappings) {
+          if (!item.productCode) continue;
+          if (!productSpuMap.has(item.productCode)) {
+            productSpuMap.set(item.productCode, { spu: item.spu, spuName: item.spuName || item.spu });
+          }
+        }
+      }
+
+      // 汇总报工数据
+      const reportDataMap = new Map<
+        string,
+        { reportQuantity: number; spuQuantityMap: Map<string, { spu: string; spuName: string; qty: number }> }
+      >();
+
+      for (const record of reportRecords) {
+        if (!record.reportTime) continue;
+        const dateStr = this.formatDateFromDate(record.reportTime);
+        const unit = this.mapStationToUnit(record.stationCode, record.processName);
+        if (!unit) continue;
+
+        const key = `${dateStr}|${unit}`;
+        const qty = record.qualifiedQuantity ?? 0;
+        const mapped = record.productCode ? productSpuMap.get(record.productCode) : null;
+
+        const existing = reportDataMap.get(key);
+        if (existing) {
+          existing.reportQuantity += qty;
+          if (mapped) {
+            const current = existing.spuQuantityMap.get(mapped.spu);
+            if (current) {
+              current.qty += qty;
+            } else {
+              existing.spuQuantityMap.set(mapped.spu, { spu: mapped.spu, spuName: mapped.spuName, qty });
+            }
+          }
+        } else {
+          const spuQuantityMap = new Map<string, { spu: string; spuName: string; qty: number }>();
+          if (mapped) spuQuantityMap.set(mapped.spu, { spu: mapped.spu, spuName: mapped.spuName, qty });
+          reportDataMap.set(key, { reportQuantity: qty, spuQuantityMap });
+        }
+      }
+
+      // 写入报工汇总
+      let reportSummaryCount = 0;
+      for (const [key, data] of reportDataMap) {
+        const [dateStr, unit] = key.split('|');
+        await this.upsertUnitSummary(dateStr, unit, null, null, data.reportQuantity, 0);
+        reportSummaryCount++;
+        for (const item of data.spuQuantityMap.values()) {
+          await this.upsertUnitSummary(dateStr, unit, item.spu, item.spuName, item.qty, 0);
+          reportSummaryCount++;
+        }
+      }
+      this.logger.log(`报工汇总完成: ${reportSummaryCount} 条记录`);
+
+      // 3. 汇总已完成的歧义拆分数据
+      const completedAmbiguity = await this.db
+        .select({
+          businessDate: ambiguitySplitResult.businessDate,
+          productionUnit: ambiguitySplitResult.productionUnit,
+          splitDetails: ambiguitySplitResult.splitDetails,
+        })
+        .from(ambiguitySplitResult)
+        .where(eq(ambiguitySplitResult.status, 'completed'));
+
+      let ambiguitySummaryCount = 0;
+      for (const ambiguity of completedAmbiguity) {
+        if (!ambiguity.businessDate || !ambiguity.productionUnit || !ambiguity.splitDetails) continue;
+
+        const details = ambiguity.splitDetails as Array<{ spu: string; quantity: number }>;
+        const totalQuantity = details.reduce((sum, d) => sum + (d.quantity || 0), 0);
+
+        // 查询 SPU 名称
+        const spus = [...new Set(details.map(d => d.spu))];
+        const spuNameMap = new Map<string, string>();
+        if (spus.length > 0) {
+          const spuRows = await this.db
+            .select({ spu: bomMapping.spu, spuName: bomMapping.spuName })
+            .from(bomMapping)
+            .where(inArray(bomMapping.spu, spus));
+          for (const item of spuRows) {
+            if (item.spu) spuNameMap.set(item.spu, item.spuName || item.spu);
+          }
+        }
+
+        // 更新 SPU 明细
+        for (const detail of details) {
+          const spuName = spuNameMap.get(detail.spu) || detail.spu;
+          await this.upsertUnitSummary(
+            ambiguity.businessDate,
+            ambiguity.productionUnit,
+            detail.spu,
+            spuName,
+            detail.quantity,
+            0
+          );
+          ambiguitySummaryCount++;
+        }
+
+        // 更新单元汇总
+        await this.upsertUnitSummary(
+          ambiguity.businessDate,
+          ambiguity.productionUnit,
+          null,
+          null,
+          totalQuantity,
+          0
+        );
+      }
+      this.logger.log(`歧义拆分汇总完成: ${ambiguitySummaryCount} 条记录`);
+
+      // 4. 重新汇总所有出勤数据
+      const attendanceRecords = await this.db
+        .select({
+          businessDate: rawAttendance.businessDate,
+          normalizedUnit: rawAttendance.normalizedUnit,
+          actualAttendSpu: rawAttendance.actualAttendSpu,
+          isCounted: rawAttendance.isCounted,
+          employeeNo: rawAttendance.employeeNo,
+        })
+        .from(rawAttendance);
+
+      const attendanceDataMap = new Map<
+        string,
+        { employees: Set<string>; spuEmployeeMap: Map<string, Set<string>> }
+      >();
+
+      for (const record of attendanceRecords) {
+        if (!record.isCounted || !record.businessDate) continue;
+        const unit = this.mapAttendanceUnitToUnit(record.normalizedUnit);
+        if (!unit) continue;
+
+        const key = `${record.businessDate}|${unit}`;
+        const existing = attendanceDataMap.get(key);
+
+        if (existing) {
+          if (record.employeeNo) existing.employees.add(record.employeeNo);
+          if (record.actualAttendSpu && record.employeeNo) {
+            const spuEmployees = existing.spuEmployeeMap.get(record.actualAttendSpu);
+            if (spuEmployees) {
+              spuEmployees.add(record.employeeNo);
+            } else {
+              existing.spuEmployeeMap.set(record.actualAttendSpu, new Set([record.employeeNo]));
+            }
+          }
+        } else {
+          const spuEmployeeMap = new Map<string, Set<string>>();
+          if (record.actualAttendSpu && record.employeeNo) {
+            spuEmployeeMap.set(record.actualAttendSpu, new Set([record.employeeNo]));
+          }
+          attendanceDataMap.set(key, {
+            employees: record.employeeNo ? new Set([record.employeeNo]) : new Set(),
+            spuEmployeeMap,
+          });
+        }
+      }
+
+      // 查询 SPU 名称
+      const allSpus = new Set<string>();
+      for (const data of attendanceDataMap.values()) {
+        for (const spu of data.spuEmployeeMap.keys()) {
+          allSpus.add(spu);
+        }
+      }
+      const spuNameMap = new Map<string, string>();
+      if (allSpus.size > 0) {
+        const spuNames = await this.db
+          .select({ spu: bomMapping.spu, spuName: bomMapping.spuName })
+          .from(bomMapping)
+          .where(inArray(bomMapping.spu, [...allSpus]));
+        for (const item of spuNames) {
+          if (item.spu) spuNameMap.set(item.spu, item.spuName || item.spu);
+        }
+      }
+
+      // 写入出勤汇总
+      let attendanceSummaryCount = 0;
+      for (const [key, data] of attendanceDataMap) {
+        const [dateStr, unit] = key.split('|');
+        const attendanceCount = data.employees.size;
+        await this.upsertUnitSummary(dateStr, unit, null, null, 0, attendanceCount);
+        attendanceSummaryCount++;
+        for (const [spu, spuEmployees] of data.spuEmployeeMap) {
+          const spuName = spuNameMap.get(spu) || spu;
+          await this.upsertUnitSummary(dateStr, unit, spu, spuName, 0, spuEmployees.size);
+          attendanceSummaryCount++;
+        }
+      }
+      this.logger.log(`出勤汇总完成: ${attendanceSummaryCount} 条记录`);
+
+      this.logger.log('全量重建 unit_summary 完成');
+
+      return {
+        success: true,
+        message: '全量重建完成',
+        reportSummaryCount,
+        attendanceSummaryCount,
+        ambiguitySummaryCount,
+      };
+    } catch (err) {
+      this.logger.error(`全量重建失败: ${err instanceof Error ? err.stack : String(err)}`);
+      throw err;
+    }
   }
 }
