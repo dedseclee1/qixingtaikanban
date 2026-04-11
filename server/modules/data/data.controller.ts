@@ -77,6 +77,7 @@ export class DataController {
       rows: Record<string, unknown>[];
       isLastBatch?: boolean;
       batchIndex?: number;
+      cumulativeStats?: { totalCount: number; successCount: number; failedCount: number; ambiguityCount: number };
     }
   ): Promise<UploadConfirmResponse> {
     return this.dataService.confirmImport(
@@ -84,7 +85,8 @@ export class DataController {
       body.type,
       body.rows,
       body.isLastBatch,
-      body.batchIndex
+      body.batchIndex,
+      body.cumulativeStats
     );
   }
 

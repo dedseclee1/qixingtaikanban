@@ -102,9 +102,6 @@ const UnitCard = ({ unit, onUnitClick }: UnitCardProps) => {
                   <TableCell className="text-xs text-right py-1 px-2">
                     {spu.reportQuantity}
                   </TableCell>
-                  <TableCell className="text-xs text-right py-1 px-2">
-                    {spu.attendanceCount}
-                  </TableCell>
                 </TableRow>
               ))
             ) : (

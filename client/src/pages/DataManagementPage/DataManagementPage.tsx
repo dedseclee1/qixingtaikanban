@@ -342,30 +342,45 @@ const DataManagementPage = () => {
       let totalFailed = 0;
       let lastAmbiguityCount = 0;
 
+      // 累计统计对象，跨批次传递
+      const cumulativeStats = {
+        totalCount: 0,
+        successCount: 0,
+        failedCount: 0,
+        ambiguityCount: 0,
+      };
+
       for (let i = 0; i < totalRows; i += BATCH_SIZE) {
         const batch = parsedRows.slice(i, i + BATCH_SIZE);
         const isLastBatch = i + BATCH_SIZE >= totalRows;
+        const batchIndex = Math.floor(i / BATCH_SIZE);
 
-        logger.debug(`发送第${Math.floor(i / BATCH_SIZE) + 1}批数据`, {
+        logger.debug(`发送第${batchIndex + 1}批数据`, {
           batchSize: batch.length,
           start: i,
           end: Math.min(i + BATCH_SIZE, totalRows),
         });
+
+        // 更新累计统计（当前批次数据量）
+        cumulativeStats.totalCount += batch.length;
 
         const result = await confirmImport({
           importRecordId: validationResult.importRecordId,
           type: uploadType,
           rows: batch,
           isLastBatch,
-          batchIndex: Math.floor(i / BATCH_SIZE),
+          batchIndex,
+          cumulativeStats: batchIndex > 0 ? cumulativeStats : undefined,
         });
 
-        totalSuccess += result.successCount || batch.length;
-        totalFailed += result.failedCount || 0;
-        // 使用最后一批返回的歧义数量（汇总值）
-        if (isLastBatch) {
-          lastAmbiguityCount = result.ambiguityCount || 0;
-        }
+        // 后端返回的是累计值，更新本地累计
+        cumulativeStats.successCount = result.successCount || 0;
+        cumulativeStats.failedCount = result.failedCount || 0;
+        cumulativeStats.ambiguityCount = result.ambiguityCount || 0;
+
+        totalSuccess = result.successCount || 0;
+        totalFailed = result.failedCount || 0;
+        lastAmbiguityCount = result.ambiguityCount || 0;
 
         // 显示进度
         if (totalRows > BATCH_SIZE) {

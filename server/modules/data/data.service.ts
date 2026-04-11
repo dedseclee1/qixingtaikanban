@@ -651,6 +651,9 @@ export class DataService {
     >();
 
     for (const record of records) {
+      // 只统计映射成功的数据
+      if (record.mappingStatus !== 'success') continue;
+
       if (!record.reportTime) continue;
 
       const dateStr = this.formatDateFromDate(record.reportTime);
@@ -1092,10 +1095,13 @@ export class DataService {
     } else if (type === 'report') {
       // 报工导入：按日期范围清理
       if (coverMode === 'full') {
-        this.logger.log('报工 full 模式：清理全量 raw_report 和 unit_summary');
+        this.logger.log('报工 full 模式：清理全量 raw_report，重置 unit_summary 报工数量');
         await this.db.delete(rawReport);
-        await this.db.delete(unitSummary);
         await this.db.delete(ambiguitySplitResult);
+        // 重置所有 unit_summary 的报工数量为0，保留出勤数据
+        await this.db
+          .update(unitSummary)
+          .set({ reportQuantity: 0 });
       } else if (coverMode === 'date') {
         // 从当前批次 rows 中提取日期范围
         const dates = [...new Set(rows.map(r => {
@@ -1110,15 +1116,16 @@ export class DataService {
         }).filter(Boolean))] as string[];
         
         if (dates.length > 0) {
-          this.logger.log(`报工 date 模式：清理日期 ${dates.join(',')} 的数据`);
+          this.logger.log(`报工 date 模式：清理日期 ${dates.join(',')} 的报工数据`);
           for (const date of dates) {
             // 清理这些日期的原始报工数据
             await this.db
               .delete(rawReport)
               .where(sql`DATE(${rawReport.reportTime}) = ${date}`);
-            // 清理这些日期的 unit_summary
+            // 重置这些日期的 unit_summary 报工数量为0，保留出勤数据
             await this.db
-              .delete(unitSummary)
+              .update(unitSummary)
+              .set({ reportQuantity: 0 })
               .where(eq(unitSummary.businessDate, date));
             // 清理这些日期的歧义任务
             await this.db
@@ -1127,6 +1134,8 @@ export class DataService {
           }
         }
       }
+      // 报工导入后，需要重新汇总受影响日期的出勤数据（因为 unit_summary 被重置了）
+      await this.resummarizeAttendanceForDates(rows, type);
     } else if (type === 'attendance') {
       // 出勤导入：按日期范围清理
       if (coverMode === 'full') {
@@ -1156,5 +1165,123 @@ export class DataService {
         }
       }
     }
+  }
+
+  /**
+   * 重新汇总指定日期的出勤数据
+   * 在报工导入清理后调用，确保出勤数据不被抹掉
+   */
+  private async resummarizeAttendanceForDates(
+    rows: Record<string, unknown>[],
+    type: ImportType
+  ): Promise<void> {
+    if (type !== 'report') return;
+
+    // 从 rows 中提取日期范围
+    const dates = [...new Set(rows.map(r => {
+      const reportTime = r.report_time;
+      if (reportTime) {
+        const parsedDate = new Date(String(reportTime));
+        if (!isNaN(parsedDate.getTime())) {
+          return this.formatDateFromDate(parsedDate);
+        }
+      }
+      return null;
+    }).filter(Boolean))] as string[];
+
+    if (dates.length === 0) return;
+
+    this.logger.log(`重新汇总出勤数据: 日期 ${dates.join(',')}`);
+
+    // 查询这些日期的所有出勤记录
+    const records = await this.db
+      .select({
+        businessDate: rawAttendance.businessDate,
+        normalizedUnit: rawAttendance.normalizedUnit,
+        actualAttendSpu: rawAttendance.actualAttendSpu,
+        isCounted: rawAttendance.isCounted,
+        employeeNo: rawAttendance.employeeNo,
+      })
+      .from(rawAttendance)
+      .where(inArray(rawAttendance.businessDate, dates));
+
+    if (records.length === 0) {
+      this.logger.log('没有需要重新汇总的出勤记录');
+      return;
+    }
+
+    // 存储单元级和 SPU 级出勤员工
+    const unitDataMap = new Map<
+      string,
+      { employees: Set<string>; spuEmployeeMap: Map<string, Set<string>> }
+    >();
+
+    for (const record of records) {
+      if (!record.isCounted || !record.businessDate) continue;
+
+      const unit = this.mapAttendanceUnitToUnit(record.normalizedUnit);
+      if (!unit) continue;
+
+      const dateStr = record.businessDate;
+      const key = `${dateStr}|${unit}`;
+      const existing = unitDataMap.get(key);
+
+      if (existing) {
+        if (record.employeeNo) existing.employees.add(record.employeeNo);
+        if (record.actualAttendSpu && record.employeeNo) {
+          const spuEmployees = existing.spuEmployeeMap.get(record.actualAttendSpu);
+          if (spuEmployees) {
+            spuEmployees.add(record.employeeNo);
+          } else {
+            existing.spuEmployeeMap.set(record.actualAttendSpu, new Set([record.employeeNo]));
+          }
+        }
+      } else {
+        const spuEmployeeMap = new Map<string, Set<string>>();
+        if (record.actualAttendSpu && record.employeeNo) {
+          spuEmployeeMap.set(record.actualAttendSpu, new Set([record.employeeNo]));
+        }
+        unitDataMap.set(key, {
+          employees: record.employeeNo ? new Set([record.employeeNo]) : new Set(),
+          spuEmployeeMap,
+        });
+      }
+    }
+
+    // 批量查询所有涉及的 SPU 名称
+    const allSpus = new Set<string>();
+    for (const data of unitDataMap.values()) {
+      for (const spu of data.spuEmployeeMap.keys()) {
+        allSpus.add(spu);
+      }
+    }
+
+    const spuNameMap = new Map<string, string>();
+    if (allSpus.size > 0) {
+      const spuNames = await this.db
+        .select({ spu: bomMapping.spu, spuName: bomMapping.spuName })
+        .from(bomMapping)
+        .where(inArray(bomMapping.spu, [...allSpus]));
+      for (const item of spuNames) {
+        if (item.spu) spuNameMap.set(item.spu, item.spuName || item.spu);
+      }
+    }
+
+    // 重新写入汇总数据（attendanceCount）
+    for (const [key, data] of unitDataMap) {
+      const [dateStr, unit] = key.split('|');
+      const attendanceCount = data.employees.size;
+
+      // 写入单元级汇总
+      await this.upsertUnitSummary(dateStr, unit, null, null, 0, attendanceCount);
+
+      // 写入 SPU 级汇总
+      for (const [spu, spuEmployees] of data.spuEmployeeMap) {
+        const spuName = spuNameMap.get(spu) || spu;
+        await this.upsertUnitSummary(dateStr, unit, spu, spuName, 0, spuEmployees.size);
+      }
+    }
+
+    this.logger.log(`出勤数据重新汇总完成: ${unitDataMap.size} 条记录`);
   }
 }
