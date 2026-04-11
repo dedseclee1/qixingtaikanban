@@ -170,20 +170,26 @@ const REPORT_HEADER_MAP: Record<string, string> = {
 };
 
 const ATTENDANCE_HEADER_MAP: Record<string, string> = {
-  // 中文表头映射
+  // 中文表头映射（与系统下载模板一致的主表头）
   '业务日期': 'business_date',
   '班次': 'shift',
   '员工工号': 'employee_no',
   '员工姓名': 'employee_name',
-  '所属单元': 'belong_unit',
+  '归属单元': 'belong_unit',
   '实际出勤单元': 'actual_attend_unit',
   '实际出勤SPU': 'actual_attend_spu',
+  '计入出勤': 'is_counted',
+  '上班打卡时间': 'on_duty_time',
+  '下班打卡时间': 'off_duty_time',
   '出勤状态': 'attendance_status',
-  '是否计入': 'is_counted',
-  '上班时间': 'on_duty_time',
-  '下班时间': 'off_duty_time',
   '班组': 'team',
   '备注': 'remark',
+  // 向后兼容旧模板和历史模板（别名映射）
+  '所属单元': 'belong_unit',           // 别名：归属单元/所属单元
+  '是否计入': 'is_counted',            // 别名：计入出勤/是否计入
+  '是否计入出勤': 'is_counted',        // 别名：计入出勤/是否计入出勤
+  '上班时间': 'on_duty_time',          // 别名：上班打卡时间/上班时间
+  '下班时间': 'off_duty_time',         // 别名：下班打卡时间/下班时间
   // 英文表头映射（兼容旧模板）
   'business_date': 'business_date',
   'shift': 'shift',
@@ -270,6 +276,9 @@ const DataManagementPage = () => {
     }
   };
 
+  // 出勤导入必填字段
+  const ATTENDANCE_REQUIRED_FIELDS = ['business_date', 'employee_no', 'actual_attend_unit', 'is_counted'];
+
   const parseExcel = (file: File) => {
     const reader = new FileReader();
     reader.onload = (e) => {
@@ -282,6 +291,36 @@ const DataManagementPage = () => {
         const headers = json[0];
         logger.debug('Excel表头', { headers, sheetName });
         const headerMap = HEADER_MAPS[uploadType];
+
+        // 检查实际映射到的内部字段
+        const mappedFields = new Set<string>();
+        headers.forEach((header) => {
+          const fieldName = headerMap?.[header];
+          if (fieldName) {
+            mappedFields.add(fieldName);
+          }
+        });
+        logger.debug('实际映射到的字段', { mappedFields: Array.from(mappedFields) });
+
+        // 出勤导入必填字段校验
+        if (uploadType === 'attendance') {
+          const missingFields = ATTENDANCE_REQUIRED_FIELDS.filter(f => !mappedFields.has(f));
+          if (missingFields.length > 0) {
+            const fieldNameMap: Record<string, string> = {
+              business_date: '业务日期',
+              employee_no: '员工工号',
+              actual_attend_unit: '实际出勤单元',
+              is_counted: '计入出勤(或是否计入)',
+            };
+            toast.error(`表头识别失败：缺少必填字段 "${missingFields.map(f => fieldNameMap[f]).join('", "')}"，请使用系统下载的模板或检查表头名称`, {
+              duration: 5000,
+            });
+            setSelectedFile(null);
+            setParsedRows([]);
+            return;
+          }
+        }
+
         const rows = json.slice(1).map((row, idx) => {
           const obj: Record<string, unknown> = {};
           headers.forEach((header, index) => {
@@ -297,6 +336,7 @@ const DataManagementPage = () => {
         setParsedRows(rows);
       } catch (err) {
         logger.error('解析Excel失败', err);
+        toast.error('解析Excel失败，请检查文件格式');
       }
     };
     reader.readAsArrayBuffer(file);
