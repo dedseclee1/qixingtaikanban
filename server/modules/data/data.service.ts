@@ -313,6 +313,14 @@ export class DataService {
     let failedCount = 0;
     let ambiguityCount = 0;
 
+    // 查询导入记录的 coverMode
+    const importRecordData = await this.db
+      .select({ coverMode: importRecord.coverMode })
+      .from(importRecord)
+      .where(eq(importRecord.id, importRecordId))
+      .limit(1);
+    const coverMode = importRecordData[0]?.coverMode as CoverMode || 'full';
+
     if (type === 'bom') {
       try {
         const bomRows = rows.map((row) => {
@@ -359,8 +367,7 @@ export class DataService {
         }
         successCount = bomRows.length;
 
-        // BOM 导入成功后，全量重建 bom_mapping
-        await this.generateBomMapping();
+        // 注意：generateBomMapping 只在最后一批后执行（见下方 shouldUpdateRecord 逻辑）
       } catch (err) {
         this.logger.error(
           `BOM批量导入失败: ${err instanceof Error ? err.stack : String(err)}`
@@ -484,8 +491,11 @@ export class DataService {
 
     if (shouldUpdateRecord) {
       try {
+        // 根据 coverMode 清理数据
+        await this.cleanupDataByCoverMode(type, coverMode, importRecordId);
+
         this.logger.log(
-          `更新导入记录: importRecordId=${importRecordId}, successCount=${successCount}, failedCount=${failedCount}`
+          `更新导入记录: importRecordId=${importRecordId}, successCount=${successCount}, failedCount=${failedCount}, coverMode=${coverMode}`
         );
         await this.db
           .update(importRecord)
@@ -498,6 +508,11 @@ export class DataService {
             ambiguityCount,
           })
           .where(eq(importRecord.id, importRecordId));
+        
+        // BOM 导入完成后重建映射表
+        if (type === 'bom') {
+          await this.generateBomMapping();
+        }
         
         // 数据导入完成后，触发数据汇总
         if (type === 'report' || type === 'attendance') {
@@ -965,14 +980,14 @@ export class DataService {
 
     for (const [key, data] of keyMap) {
       const candidates = productCandidateMap.get(data.productCode) || [];
-      const candidateSpus = candidates.map(c => ({ spu: c.spu, spu_name: c.spuName }));
+      const candidateSpus = candidates.map(c => ({ spu: c.spu, spuName: c.spuName }));
 
       totalPendingQuantity += data.totalQuantity;
 
       // 检查是否已存在
-      const existingId = existingKeyMap.get(key);
-      if (existingId) {
-        ambiguityIds.push(existingId);
+      let ambiguityId = existingKeyMap.get(key);
+      if (ambiguityId) {
+        ambiguityIds.push(ambiguityId);
         continue;
       }
 
@@ -992,7 +1007,10 @@ export class DataService {
         .returning({ id: ambiguitySplitResult.id });
 
       if (result[0]) {
-        ambiguityIds.push(result[0].id);
+        ambiguityId = result[0].id;
+        ambiguityIds.push(ambiguityId);
+        // 回填到 existingKeyMap，供后面更新 rawReport 使用
+        existingKeyMap.set(key, ambiguityId);
       }
     }
 
@@ -1014,6 +1032,7 @@ export class DataService {
               and(
                 eq(rawReport.importBatchId, importBatchId),
                 eq(rawReport.productCode, record.productCode),
+                eq(rawReport.productionUnit, unit),
                 eq(rawReport.reportTime, record.reportTime)
               )
             );
@@ -1031,5 +1050,86 @@ export class DataService {
       .where(eq(importRecord.id, importBatchId));
 
     this.logger.log(`创建歧义任务完成: ${ambiguityIds.length} 个任务, 待拆分数量: ${totalPendingQuantity}`);
+  }
+
+  /**
+   * 根据 coverMode 清理数据
+   * - full: 清理全量数据
+   * - date: 清理受影响日期范围的数据（根据当前导入批次的数据日期）
+   * - append: 不清理
+   */
+  private async cleanupDataByCoverMode(
+    type: ImportType,
+    coverMode: CoverMode,
+    importBatchId: string
+  ): Promise<void> {
+    if (coverMode === 'append') {
+      return; // 追加模式不清理
+    }
+
+    if (type === 'bom') {
+      // BOM 导入：full 模式清理全量 raw_bom 和 bom_mapping
+      if (coverMode === 'full') {
+        this.logger.log('BOM full 模式：清理全量 raw_bom 和 bom_mapping');
+        await this.db.delete(rawBom);
+        await this.db.delete(bomMapping);
+      }
+    } else if (type === 'report') {
+      // 报工导入：按日期范围清理
+      if (coverMode === 'full') {
+        this.logger.log('报工 full 模式：清理全量 raw_report 和 unit_summary');
+        await this.db.delete(rawReport);
+        await this.db.delete(unitSummary);
+        await this.db.delete(ambiguitySplitResult);
+      } else if (coverMode === 'date') {
+        // 获取当前批次涉及的日期范围
+        const dateRange = await this.db
+          .select({ reportTime: rawReport.reportTime })
+          .from(rawReport)
+          .where(eq(rawReport.importBatchId, importBatchId));
+        
+        const dates = [...new Set(dateRange.map(r => r.reportTime ? this.formatDateFromDate(r.reportTime) : null).filter(Boolean))];
+        
+        if (dates.length > 0) {
+          this.logger.log(`报工 date 模式：清理日期 ${dates.join(',')} 的数据`);
+          // 清理这些日期的 unit_summary 和歧义任务
+          for (const date of dates) {
+            await this.db
+              .delete(unitSummary)
+              .where(eq(unitSummary.businessDate, date));
+            await this.db
+              .delete(ambiguitySplitResult)
+              .where(eq(ambiguitySplitResult.businessDate, date));
+          }
+        }
+      }
+    } else if (type === 'attendance') {
+      // 出勤导入：按日期范围清理
+      if (coverMode === 'full') {
+        this.logger.log('出勤 full 模式：清理全量 raw_attendance 和 unit_summary 出勤数据');
+        await this.db.delete(rawAttendance);
+        // 清理 unit_summary 中的出勤计数（重置为0）
+        await this.db
+          .update(unitSummary)
+          .set({ attendanceCount: 0 });
+      } else if (coverMode === 'date') {
+        const dateRange = await this.db
+          .select({ businessDate: rawAttendance.businessDate })
+          .from(rawAttendance)
+          .where(eq(rawAttendance.importBatchId, importBatchId));
+        
+        const dates = [...new Set(dateRange.map(r => r.businessDate).filter(Boolean))];
+        
+        if (dates.length > 0) {
+          this.logger.log(`出勤 date 模式：清理日期 ${dates.join(',')} 的出勤数据`);
+          for (const date of dates) {
+            await this.db
+              .update(unitSummary)
+              .set({ attendanceCount: 0 })
+              .where(eq(unitSummary.businessDate, date));
+          }
+        }
+      }
+    }
   }
 }

@@ -167,19 +167,32 @@ export class OverviewService {
         )
       );
 
-    const unitsByProductionUnit: Record<string, UnitSpuItem[]> = {};
+    // 按 (productionUnit, spu) 聚合 SPU 数据
+    const spuAggregationMap = new Map<string, { spuName: string; reportQuantity: number; attendanceCount: number }>();
     for (const item of unitSpuSummaries) {
-      const unit = item.productionUnit;
-      if (!unitsByProductionUnit[unit]) {
-        unitsByProductionUnit[unit] = [];
-      }
-      if (item.spu) {
-        unitsByProductionUnit[unit].push({
+      if (!item.productionUnit || !item.spu) continue;
+      const key = `${item.productionUnit}|${item.spu}`;
+      const existing = spuAggregationMap.get(key);
+      if (existing) {
+        existing.reportQuantity += item.reportQuantity ?? 0;
+        existing.attendanceCount += item.attendanceCount ?? 0;
+      } else {
+        spuAggregationMap.set(key, {
           spuName: item.spuName || item.spu,
           reportQuantity: item.reportQuantity ?? 0,
           attendanceCount: item.attendanceCount ?? 0,
         });
       }
+    }
+
+    // 按生产单元分组
+    const unitsByProductionUnit: Record<string, UnitSpuItem[]> = {};
+    for (const [key, data] of spuAggregationMap) {
+      const [unit] = key.split('|');
+      if (!unitsByProductionUnit[unit]) {
+        unitsByProductionUnit[unit] = [];
+      }
+      unitsByProductionUnit[unit].push(data);
     }
 
     const result: OverviewUnit[] = [];

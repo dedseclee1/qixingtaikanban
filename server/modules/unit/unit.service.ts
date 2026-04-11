@@ -1,5 +1,5 @@
 import { Injectable, Inject, Logger, NotFoundException } from '@nestjs/common';
-import { and, eq, gte, lte, asc, sql, isNull } from 'drizzle-orm';
+import { and, eq, gte, lte, asc, desc, sql, isNull } from 'drizzle-orm';
 import {
   DRIZZLE_DATABASE,
   type PostgresJsDatabase,
@@ -55,6 +55,7 @@ export class UnitService {
         reportQuantity: unitSummary.reportQuantity,
         attendanceCount: unitSummary.attendanceCount,
         status: unitSummary.status,
+        businessDate: unitSummary.businessDate,
       })
       .from(unitSummary)
       .where(
@@ -64,7 +65,8 @@ export class UnitService {
           lte(unitSummary.businessDate, endDateStr),
           isNull(unitSummary.spu)
         )
-      );
+      )
+      .orderBy(desc(unitSummary.businessDate));
 
     let totalReportQuantity = 0;
     let totalAttendance = 0;

@@ -9,6 +9,7 @@ import {
   unitSummary,
   rawReport,
   bomMapping,
+  importRecord,
 } from '@server/database/schema';
 import type { Request } from 'express';
 import type {
@@ -146,9 +147,28 @@ export class AmbiguityService {
       for (const detail of splitDetails) {
         const spuName = spuNameMap.get(detail.spu) || detail.spu;
 
-        await this.db
-          .insert(unitSummary)
-          .values({
+        // 显式查找后更新/插入，避免 onConflictDoUpdate 依赖唯一约束
+        const existing = await this.db
+          .select({ id: unitSummary.id, reportQuantity: unitSummary.reportQuantity })
+          .from(unitSummary)
+          .where(
+            and(
+              eq(unitSummary.businessDate, businessDate),
+              eq(unitSummary.productionUnit, productionUnit),
+              eq(unitSummary.spu, detail.spu)
+            )
+          )
+          .limit(1);
+
+        if (existing.length > 0) {
+          await this.db
+            .update(unitSummary)
+            .set({
+              reportQuantity: (existing[0].reportQuantity ?? 0) + detail.quantity,
+            })
+            .where(eq(unitSummary.id, existing[0].id));
+        } else {
+          await this.db.insert(unitSummary).values({
             businessDate,
             productionUnit,
             spu: detail.spu,
@@ -156,17 +176,8 @@ export class AmbiguityService {
             reportQuantity: detail.quantity,
             attendanceCount: 0,
             status: 'normal',
-          })
-          .onConflictDoUpdate({
-            target: [
-              unitSummary.businessDate,
-              unitSummary.productionUnit,
-              unitSummary.spu,
-            ],
-            set: {
-              reportQuantity: sql`${unitSummary.reportQuantity} + ${detail.quantity}`,
-            },
           });
+        }
       }
 
       await this.db
@@ -189,6 +200,34 @@ export class AmbiguityService {
         mappingStatus: 'success',
       })
       .where(eq(rawReport.ambiguityId, ambiguityId));
+
+    // 更新 importRecord 的 pendingSplitQuantity 和 completedSplitQuantity
+    const ambiguityData = await this.db
+      .select({ importBatchId: ambiguitySplitResult.importBatchId, totalQuantity: ambiguitySplitResult.totalQuantity })
+      .from(ambiguitySplitResult)
+      .where(eq(ambiguitySplitResult.id, ambiguityId))
+      .limit(1);
+
+    if (ambiguityData[0]?.importBatchId) {
+      const importRecData = await this.db
+        .select({ pendingSplitQuantity: importRecord.pendingSplitQuantity, completedSplitQuantity: importRecord.completedSplitQuantity })
+        .from(importRecord)
+        .where(eq(importRecord.id, ambiguityData[0].importBatchId))
+        .limit(1);
+
+      if (importRecData[0]) {
+        const pendingQty = Math.max(0, (importRecData[0].pendingSplitQuantity ?? 0) - (ambiguityData[0].totalQuantity ?? 0));
+        const completedQty = (importRecData[0].completedSplitQuantity ?? 0) + (ambiguityData[0].totalQuantity ?? 0);
+
+        await this.db
+          .update(importRecord)
+          .set({
+            pendingSplitQuantity: pendingQty,
+            completedSplitQuantity: completedQty,
+          })
+          .where(eq(importRecord.id, ambiguityData[0].importBatchId));
+      }
+    }
 
     return {
       success: true,

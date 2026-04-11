@@ -340,6 +340,7 @@ const DataManagementPage = () => {
       const totalRows = parsedRows.length;
       let totalSuccess = 0;
       let totalFailed = 0;
+      let lastAmbiguityCount = 0;
 
       for (let i = 0; i < totalRows; i += BATCH_SIZE) {
         const batch = parsedRows.slice(i, i + BATCH_SIZE);
@@ -361,6 +362,10 @@ const DataManagementPage = () => {
 
         totalSuccess += result.successCount || batch.length;
         totalFailed += result.failedCount || 0;
+        // 使用最后一批返回的歧义数量（汇总值）
+        if (isLastBatch) {
+          lastAmbiguityCount = result.ambiguityCount || 0;
+        }
 
         // 显示进度
         if (totalRows > BATCH_SIZE) {
@@ -368,7 +373,7 @@ const DataManagementPage = () => {
         }
       }
 
-      logger.debug('导入完成', { totalSuccess, totalFailed });
+      logger.debug('导入完成', { totalSuccess, totalFailed, ambiguityCount: lastAmbiguityCount });
       setImportResult({
         success: totalFailed === 0,
         importRecordId: validationResult.importRecordId,
@@ -377,7 +382,7 @@ const DataManagementPage = () => {
         successCount: totalSuccess,
         failedCount: totalFailed,
         skippedCount: 0,
-        ambiguityCount: 0,
+        ambiguityCount: lastAmbiguityCount,
       });
       setShowConfirmDialog(false);
       setShowResultDialog(true);
