@@ -127,23 +127,28 @@ const REPORT_HEADER_MAP: Record<string, string> = {
 };
 
 const ATTENDANCE_HEADER_MAP: Record<string, string> = {
-  // 中文表头映射
+  // 中文表头映射（与模板一致的主表头）
   '业务日期': 'business_date',
   '班次': 'shift',
   '员工工号': 'employee_no',
   '员工姓名': 'employee_name',
-  // 向后兼容旧模板（使用简化的表头）
-  '工号': 'employee_no',
-  '姓名': 'employee_name',
-  '所属单元': 'belong_unit',
+  '归属单元': 'belong_unit',
   '实际出勤单元': 'actual_attend_unit',
   '实际出勤SPU': 'actual_attend_spu',
+  '计入出勤': 'is_counted',
+  '上班打卡时间': 'on_duty_time',
+  '下班打卡时间': 'off_duty_time',
   '出勤状态': 'attendance_status',
-  '是否计入': 'is_counted',
-  '上班时间': 'on_duty_time',
-  '下班时间': 'off_duty_time',
   '班组': 'team',
   '备注': 'remark',
+  // 向后兼容旧模板（别名映射）
+  '工号': 'employee_no',
+  '姓名': 'employee_name',
+  '所属单元': 'belong_unit',           // 别名：归属单元/所属单元
+  '是否计入': 'is_counted',            // 别名：计入出勤/是否计入
+  '是否计入出勤': 'is_counted',        // 别名：计入出勤/是否计入出勤
+  '上班时间': 'on_duty_time',          // 别名：上班打卡时间/上班时间
+  '下班时间': 'off_duty_time',         // 别名：下班打卡时间/下班时间
   // 英文表头映射（兼容旧模板）
   'business_date': 'business_date',
   'shift': 'shift',
@@ -165,6 +170,22 @@ const HEADER_MAPS: Record<ImportType, Record<string, string>> = {
   report: REPORT_HEADER_MAP,
   attendance: ATTENDANCE_HEADER_MAP,
 };
+
+/**
+ * 解析布尔值（支持多种常见格式）
+ * 识别为 true: '是', '计入', 'true', 'TRUE', '1', 1, true
+ * 识别为 false: '否', '不计入', 'false', 'FALSE', '0', 0, false, null, undefined, ''
+ */
+function parseBooleanLike(value: unknown): boolean {
+  if (value === null || value === undefined) return false;
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'number') return value === 1;
+  if (typeof value === 'string') {
+    const normalized = value.trim().toLowerCase();
+    return ['是', '计入', 'true', '1'].includes(normalized);
+  }
+  return false;
+}
 
 @Injectable()
 export class DataService {
@@ -480,7 +501,7 @@ export class DataService {
           actualAttendUnit: (row.actual_attend_unit as string) || null,
           actualAttendSpu: (row.actual_attend_spu as string) || null,
           attendanceStatus: (row.attendance_status as string) || null,
-          isCounted: row.is_counted === '是' || row.is_counted === true,
+          isCounted: parseBooleanLike(row.is_counted),
           normalizedUnit:
             (row.actual_attend_unit as string) ||
             (row.belong_unit as string) ||
