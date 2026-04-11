@@ -1,5 +1,5 @@
 import { Injectable, Inject, Logger, BadRequestException } from '@nestjs/common';
-import { eq, desc, sql, inArray } from 'drizzle-orm';
+import { eq, desc, sql, inArray, and } from 'drizzle-orm';
 import * as XLSX from 'xlsx';
 import {
   DRIZZLE_DATABASE,
@@ -358,6 +358,9 @@ export class DataService {
           this.logger.debug(`BOM分批插入: ${Math.min(i + batch.length, bomRows.length)}/${bomRows.length}`);
         }
         successCount = bomRows.length;
+
+        // BOM 导入成功后，全量重建 bom_mapping
+        await this.generateBomMapping();
       } catch (err) {
         this.logger.error(
           `BOM批量导入失败: ${err instanceof Error ? err.stack : String(err)}`
@@ -366,9 +369,33 @@ export class DataService {
       }
     } else if (type === 'report') {
       try {
+        // 先收集所有 productCode
+        const productCodes = [...new Set(rows.map(r => (r.product_code as string) || '').filter(Boolean))];
+
+        // 批量查询 bom_mapping，建立 productCode -> 候选SPU列表 映射
+        const productCandidateMap = new Map<string, { spu: string; spuName: string }[]>();
+        if (productCodes.length > 0) {
+          const mappings = await this.db
+            .select({ productCode: bomMapping.productCode, spu: bomMapping.spu, spuName: bomMapping.spuName })
+            .from(bomMapping)
+            .where(inArray(bomMapping.productCode, productCodes));
+          for (const item of mappings) {
+            if (!item.productCode) continue;
+            const existing = productCandidateMap.get(item.productCode) || [];
+            existing.push({ spu: item.spu, spuName: item.spuName || item.spu });
+            productCandidateMap.set(item.productCode, existing);
+          }
+        }
+
         const reportRows = rows.map((row) => {
           const productCode = (row.product_code as string) || '';
-          const mappingStatus = productCode ? 'success' : 'failed';
+
+          // 根据候选 SPU 数量判断 mappingStatus
+          const candidates = productCandidateMap.get(productCode);
+          let mappingStatus: 'success' | 'ambiguity' | 'failed' = 'failed';
+          if (productCode && candidates && candidates.length > 0) {
+            mappingStatus = candidates.length === 1 ? 'success' : 'ambiguity';
+          }
 
           // 解析报工时间
           let reportTime: Date | null = null;
@@ -402,6 +429,9 @@ export class DataService {
             extraData: row,
           };
         });
+
+        // 统计歧义数量
+        ambiguityCount = reportRows.filter(r => r.mappingStatus === 'ambiguity').length;
 
         // 分批插入，每批1000条
         const BATCH_SIZE = 1000;
@@ -565,15 +595,22 @@ export class DataService {
     // 批量查询 productCode -> spu/spuName 映射
     const productCodes = [...new Set(records.map(r => r.productCode).filter(Boolean))];
     const productSpuMap = new Map<string, { spu: string; spuName: string }>();
+    const productCandidateMap = new Map<string, { spu: string; spuName: string }[]>();
     if (productCodes.length > 0) {
       const mappings = await this.db
         .select({ productCode: bomMapping.productCode, spu: bomMapping.spu, spuName: bomMapping.spuName })
         .from(bomMapping)
         .where(inArray(bomMapping.productCode, productCodes));
       for (const item of mappings) {
-        if (item.productCode) {
+        if (!item.productCode) continue;
+        // 用于唯一映射
+        if (!productSpuMap.has(item.productCode)) {
           productSpuMap.set(item.productCode, { spu: item.spu, spuName: item.spuName || item.spu });
         }
+        // 用于候选列表（歧义任务）
+        const candidates = productCandidateMap.get(item.productCode) || [];
+        candidates.push({ spu: item.spu, spuName: item.spuName || item.spu });
+        productCandidateMap.set(item.productCode, candidates);
       }
     }
 
@@ -630,6 +667,9 @@ export class DataService {
         await this.upsertUnitSummary(dateStr, unit, item.spu, item.spuName, item.qty, 0);
       }
     }
+
+    // 创建歧义任务
+    await this.createAmbiguityTasks(importBatchId, records, productCandidateMap);
 
     this.logger.log(`报工汇总完成: ${unitDataMap.size} 条汇总记录`);
   }
@@ -804,5 +844,192 @@ export class DataService {
     const month = String(d.getMonth() + 1).padStart(2, '0');
     const day = String(d.getDate()).padStart(2, '0');
     return `${year}-${month}-${day}`;
+  }
+
+  /**
+   * 全量重建 BOM 映射表
+   * BOM 为全量覆盖导入，先清空旧映射，再基于当前有效 raw_bom 全量重建
+   */
+  private async generateBomMapping(): Promise<void> {
+    this.logger.log('开始全量重建 bom_mapping');
+
+    // 1. 清空旧 bom_mapping
+    await this.db.delete(bomMapping);
+
+    // 2. 查询所有 raw_bom 数据
+    const bomRecords = await this.db
+      .select({
+        subMaterialCode: rawBom.subMaterialCode,
+        spu: rawBom.spu,
+      })
+      .from(rawBom)
+      .where(eq(rawBom.isSkip, false));
+
+    // 3. 按 productCode 分组，统计每个 productCode 对应的唯一 SPU
+    const productSpuMap = new Map<string, Set<string>>();
+    for (const record of bomRecords) {
+      if (!record.subMaterialCode || !record.spu) continue;
+      const existing = productSpuMap.get(record.subMaterialCode) || new Set<string>();
+      existing.add(record.spu);
+      productSpuMap.set(record.subMaterialCode, existing);
+    }
+
+    // 4. 生成 bom_mapping 数据
+    const mappings: { productCode: string; spu: string; spuName: string; isUnique: boolean }[] = [];
+    for (const [productCode, spuSet] of productSpuMap) {
+      const isUnique = spuSet.size === 1;
+      for (const spu of spuSet) {
+        mappings.push({
+          productCode,
+          spu,
+          spuName: spu, // spuName 与 spu 保持一致
+          isUnique,
+        });
+      }
+    }
+
+    // 5. 批量插入
+    if (mappings.length > 0) {
+      const BATCH_SIZE = 1000;
+      for (let i = 0; i < mappings.length; i += BATCH_SIZE) {
+        const batch = mappings.slice(i, i + BATCH_SIZE);
+        await this.db.insert(bomMapping).values(batch);
+      }
+    }
+
+    this.logger.log(`bom_mapping 重建完成: ${mappings.length} 条映射`);
+  }
+
+  /**
+   * 创建歧义任务
+   * 对于 mappingStatus = 'ambiguity' 的记录，按 (productCode, businessDate, productionUnit) 分组创建歧义任务
+   */
+  private async createAmbiguityTasks(
+    importBatchId: string,
+    records: { reportTime: Date | null; productCode: string | null; productName: string | null; mappingStatus: string | null; qualifiedQuantity: number | null; stationCode: string | null; processName: string | null }[],
+    productCandidateMap: Map<string, { spu: string; spuName: string }[]>
+  ): Promise<void> {
+    // 筛选出歧义记录
+    const ambiguityRecords = records.filter(r => r.mappingStatus === 'ambiguity' && r.productCode);
+    if (ambiguityRecords.length === 0) return;
+
+    // 按 (productCode, businessDate, productionUnit) 分组
+    const keyMap = new Map<string, {
+      productCode: string;
+      productName: string | null;
+      businessDate: string;
+      productionUnit: string;
+      totalQuantity: number;
+    }>();
+
+    for (const record of ambiguityRecords) {
+      if (!record.reportTime || !record.productCode) continue;
+      const dateStr = this.formatDateFromDate(record.reportTime);
+      const unit = this.mapStationToUnit(record.stationCode, record.processName);
+      if (!unit) continue;
+
+      const key = `${record.productCode}|${dateStr}|${unit}`;
+      const existing = keyMap.get(key);
+      const qty = record.qualifiedQuantity ?? 0;
+
+      if (existing) {
+        existing.totalQuantity += qty;
+      } else {
+        keyMap.set(key, {
+          productCode: record.productCode,
+          productName: record.productName,
+          businessDate: dateStr,
+          productionUnit: unit,
+          totalQuantity: qty,
+        });
+      }
+    }
+
+    if (keyMap.size === 0) return;
+
+    // 获取所有相关的 ambiguityId（如果已存在）
+    const existingAmbiguity = await this.db
+      .select({ id: ambiguitySplitResult.id, productCode: ambiguitySplitResult.productCode, businessDate: ambiguitySplitResult.businessDate, productionUnit: ambiguitySplitResult.productionUnit })
+      .from(ambiguitySplitResult)
+      .where(eq(ambiguitySplitResult.importBatchId, importBatchId));
+
+    const existingKeyMap = new Map<string, string>();
+    for (const item of existingAmbiguity) {
+      const key = `${item.productCode}|${this.formatDateFromDate(item.businessDate as unknown as Date)}|${item.productionUnit}`;
+      existingKeyMap.set(key, item.id);
+    }
+
+    // 创建歧义任务
+    let totalPendingQuantity = 0;
+    const ambiguityIds: string[] = [];
+
+    for (const [key, data] of keyMap) {
+      const candidates = productCandidateMap.get(data.productCode) || [];
+      const candidateSpus = candidates.map(c => ({ spu: c.spu, spu_name: c.spuName }));
+
+      totalPendingQuantity += data.totalQuantity;
+
+      // 检查是否已存在
+      const existingId = existingKeyMap.get(key);
+      if (existingId) {
+        ambiguityIds.push(existingId);
+        continue;
+      }
+
+      // 插入新的歧义任务
+      const result = await this.db
+        .insert(ambiguitySplitResult)
+        .values({
+          productCode: data.productCode,
+          productName: data.productName,
+          businessDate: data.businessDate,
+          productionUnit: data.productionUnit,
+          importBatchId,
+          totalQuantity: data.totalQuantity,
+          candidateSpus: candidateSpus as unknown as unknown[],
+          status: 'pending',
+        })
+        .returning({ id: ambiguitySplitResult.id });
+
+      if (result[0]) {
+        ambiguityIds.push(result[0].id);
+      }
+    }
+
+    // 更新 rawReport 的 ambiguityId
+    if (ambiguityIds.length > 0) {
+      for (const record of ambiguityRecords) {
+        if (!record.reportTime || !record.productCode) continue;
+        const dateStr = this.formatDateFromDate(record.reportTime);
+        const unit = this.mapStationToUnit(record.stationCode, record.processName);
+        if (!unit) continue;
+
+        const key = `${record.productCode}|${dateStr}|${unit}`;
+        const ambiguityId = existingKeyMap.get(key);
+        if (ambiguityId) {
+          await this.db
+            .update(rawReport)
+            .set({ ambiguityId })
+            .where(
+              and(
+                eq(rawReport.importBatchId, importBatchId),
+                eq(rawReport.productCode, record.productCode),
+                eq(rawReport.reportTime, record.reportTime)
+              )
+            );
+        }
+      }
+    }
+
+    // 回写 importRecord 的 ambiguityCount 和 pendingSplitQuantity
+    await this.db
+      .update(importRecord)
+      .set({
+        ambiguityCount: ambiguityIds.length,
+        pendingSplitQuantity: totalPendingQuantity,
+      })
+      .where(eq(importRecord.id, importBatchId));
+
+    this.logger.log(`创建歧义任务完成: ${ambiguityIds.length} 个任务, 待拆分数量: ${totalPendingQuantity}`);
   }
 }
