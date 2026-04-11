@@ -173,8 +173,8 @@ const HEADER_MAPS: Record<ImportType, Record<string, string>> = {
 
 /**
  * 解析布尔值（支持多种常见格式）
- * 识别为 true: '是', '计入', 'true', 'TRUE', '1', 1, true
- * 识别为 false: '否', '不计入', 'false', 'FALSE', '0', 0, false, null, undefined, ''
+ * 识别为 true: '是', '计入', '计入出勤', 'true', 'TRUE', '1', 1, true, 'y', 'yes', '√'
+ * 识别为 false: '否', '不计入', 'false', 'FALSE', '0', 0, false, null, undefined, '', 'n', 'no'
  */
 function parseBooleanLike(value: unknown): boolean {
   if (value === null || value === undefined) return false;
@@ -182,7 +182,7 @@ function parseBooleanLike(value: unknown): boolean {
   if (typeof value === 'number') return value === 1;
   if (typeof value === 'string') {
     const normalized = value.trim().toLowerCase();
-    return ['是', '计入', 'true', '1'].includes(normalized);
+    return ['是', '计入', '计入出勤', 'true', '1', 'y', 'yes', '√', '✓', '✔'].includes(normalized);
   }
   return false;
 }
@@ -491,23 +491,27 @@ export class DataService {
       }
     } else if (type === 'attendance') {
       try {
-        const attendanceRows = rows.map((row) => ({
-          importBatchId: importRecordId,
-          businessDate: (row.business_date as string) || null,
-          shift: (row.shift as string) || null,
-          employeeNo: (row.employee_no as string) || null,
-          employeeName: (row.employee_name as string) || null,
-          belongUnit: (row.belong_unit as string) || null,
-          actualAttendUnit: (row.actual_attend_unit as string) || null,
-          actualAttendSpu: (row.actual_attend_spu as string) || null,
-          attendanceStatus: (row.attendance_status as string) || null,
-          isCounted: parseBooleanLike(row.is_counted),
-          normalizedUnit:
-            (row.actual_attend_unit as string) ||
-            (row.belong_unit as string) ||
-            null,
-          extraData: row,
-        }));
+        const attendanceRows = rows.map((row) => {
+          // 先取 actual_attend_unit，若为空再取 belong_unit
+          const rawUnit = (row.actual_attend_unit as string) || (row.belong_unit as string) || null;
+          // 进行归一化处理
+          const normalizedUnit = this.normalizeAttendanceUnit(rawUnit);
+
+          return {
+            importBatchId: importRecordId,
+            businessDate: (row.business_date as string) || null,
+            shift: (row.shift as string) || null,
+            employeeNo: (row.employee_no as string) || null,
+            employeeName: (row.employee_name as string) || null,
+            belongUnit: (row.belong_unit as string) || null,
+            actualAttendUnit: (row.actual_attend_unit as string) || null,
+            actualAttendSpu: (row.actual_attend_spu as string) || null,
+            attendanceStatus: (row.attendance_status as string) || null,
+            isCounted: parseBooleanLike(row.is_counted),
+            normalizedUnit,
+            extraData: row,
+          };
+        });
 
         // 分批插入，每批1000条
         const BATCH_SIZE = 1000;
@@ -751,7 +755,8 @@ export class DataService {
     for (const record of records) {
       if (!record.isCounted || !record.businessDate) continue;
 
-      const unit = this.mapAttendanceUnitToUnit(record.normalizedUnit);
+      // normalizedUnit 已经是归一化后的固定生产单元值，直接使用
+      const unit = record.normalizedUnit;
       if (!unit) continue;
 
       const dateStr = record.businessDate;
@@ -888,8 +893,32 @@ export class DataService {
     return null;
   }
 
+  /**
+   * 出勤单元归一化映射
+   * 将各种出勤单元名称映射为固定的9个生产单元
+   */
+  private normalizeAttendanceUnit(unitName: string | null): string | null {
+    if (!unitName) return null;
+    const normalized = unitName.trim();
+
+    // 固定9个生产单元直接返回
+    const fixedUnits = ['下料', '焊接', 'CNC', '打磨', '喷粉', '溜丝', 'T1线', 'T2线', 'T3线'];
+    if (fixedUnits.includes(normalized)) {
+      return normalized;
+    }
+
+    // 别名映射
+    const aliasMap: Record<string, string> = {
+      '裸机包装': 'T1线',
+      '压装': 'T2线',
+      '成品包装': 'T3线',
+    };
+
+    return aliasMap[normalized] || null;
+  }
+
   private mapAttendanceUnitToUnit(unitName: string | null): string | null {
-    return this.mapStationToUnit(unitName, null);
+    return this.normalizeAttendanceUnit(unitName);
   }
 
   private formatDateFromDate(date: Date): string {
