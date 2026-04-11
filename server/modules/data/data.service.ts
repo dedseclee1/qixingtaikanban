@@ -304,14 +304,20 @@ export class DataService {
     type: ImportType,
     rows: Record<string, unknown>[],
     isLastBatch?: boolean,
-    batchIndex?: number
+    batchIndex?: number,
+    cumulativeStats?: { totalCount: number; successCount: number; failedCount: number; ambiguityCount: number }
   ): Promise<UploadConfirmResponse> {
     this.logger.log(
       `开始导入确认: type=${type}, importRecordId=${importRecordId}, rows=${rows.length}, batchIndex=${batchIndex ?? 0}, isLastBatch=${isLastBatch ?? true}`
     );
-    let successCount = 0;
-    let failedCount = 0;
-    let ambiguityCount = 0;
+    // 当前批次统计
+    let batchSuccessCount = 0;
+    let batchFailedCount = 0;
+    let batchAmbiguityCount = 0;
+
+    // 累计统计（整份文件）
+    const totalStats = cumulativeStats || { totalCount: 0, successCount: 0, failedCount: 0, ambiguityCount: 0 };
+    totalStats.totalCount += rows.length;
 
     // 查询导入记录的 coverMode
     const importRecordData = await this.db
@@ -320,6 +326,13 @@ export class DataService {
       .where(eq(importRecord.id, importRecordId))
       .limit(1);
     const coverMode = importRecordData[0]?.coverMode as CoverMode || 'full';
+
+    // 第一批导入前，按 coverMode 清理旧数据
+    const isFirstBatch = batchIndex === 0 || batchIndex === undefined;
+    if (isFirstBatch && coverMode !== 'append') {
+      this.logger.log(`第一批导入前清理数据: type=${type}, coverMode=${coverMode}`);
+      await this.cleanupDataByCoverMode(type, coverMode, rows);
+    }
 
     if (type === 'bom') {
       try {
@@ -365,14 +378,14 @@ export class DataService {
           await this.db.insert(rawBom).values(batch);
           this.logger.debug(`BOM分批插入: ${Math.min(i + batch.length, bomRows.length)}/${bomRows.length}`);
         }
-        successCount = bomRows.length;
-
-        // 注意：generateBomMapping 只在最后一批后执行（见下方 shouldUpdateRecord 逻辑）
+        batchSuccessCount = bomRows.length;
+        totalStats.successCount += bomRows.length;
       } catch (err) {
         this.logger.error(
           `BOM批量导入失败: ${err instanceof Error ? err.stack : String(err)}`
         );
-        failedCount = rows.length;
+        batchFailedCount = rows.length;
+        totalStats.failedCount += rows.length;
       }
     } else if (type === 'report') {
       try {
@@ -438,7 +451,8 @@ export class DataService {
         });
 
         // 统计歧义数量
-        ambiguityCount = reportRows.filter(r => r.mappingStatus === 'ambiguity').length;
+        batchAmbiguityCount = reportRows.filter(r => r.mappingStatus === 'ambiguity').length;
+        totalStats.ambiguityCount += batchAmbiguityCount;
 
         // 分批插入，每批1000条
         const BATCH_SIZE = 1000;
@@ -447,10 +461,12 @@ export class DataService {
           await this.db.insert(rawReport).values(batch);
           this.logger.debug(`报工分批插入: ${Math.min(i + batch.length, reportRows.length)}/${reportRows.length}`);
         }
-        successCount = reportRows.length;
+        batchSuccessCount = reportRows.length;
+        totalStats.successCount += reportRows.length;
       } catch (err) {
         this.logger.error(`报工批量导入失败: ${String(err)}`);
-        failedCount = rows.length;
+        batchFailedCount = rows.length;
+        totalStats.failedCount += rows.length;
       }
     } else if (type === 'attendance') {
       try {
@@ -479,10 +495,12 @@ export class DataService {
           await this.db.insert(rawAttendance).values(batch);
           this.logger.debug(`出勤分批插入: ${Math.min(i + batch.length, attendanceRows.length)}/${attendanceRows.length}`);
         }
-        successCount = attendanceRows.length;
+        batchSuccessCount = attendanceRows.length;
+        totalStats.successCount += attendanceRows.length;
       } catch (err) {
         this.logger.error(`出勤批量导入失败: ${String(err)}`);
-        failedCount = rows.length;
+        batchFailedCount = rows.length;
+        totalStats.failedCount += rows.length;
       }
     }
 
@@ -491,21 +509,18 @@ export class DataService {
 
     if (shouldUpdateRecord) {
       try {
-        // 根据 coverMode 清理数据
-        await this.cleanupDataByCoverMode(type, coverMode, importRecordId);
-
         this.logger.log(
-          `更新导入记录: importRecordId=${importRecordId}, successCount=${successCount}, failedCount=${failedCount}, coverMode=${coverMode}`
+          `更新导入记录: importRecordId=${importRecordId}, totalCount=${totalStats.totalCount}, successCount=${totalStats.successCount}, failedCount=${totalStats.failedCount}, coverMode=${coverMode}`
         );
         await this.db
           .update(importRecord)
           .set({
             status: 'success',
-            totalCount: rows.length,
-            successCount,
-            failedCount,
+            totalCount: totalStats.totalCount,
+            successCount: totalStats.successCount,
+            failedCount: totalStats.failedCount,
             skippedCount: 0,
-            ambiguityCount,
+            ambiguityCount: totalStats.ambiguityCount,
           })
           .where(eq(importRecord.id, importRecordId));
         
@@ -527,14 +542,14 @@ export class DataService {
     }
 
     return {
-      success: failedCount === 0,
+      success: batchFailedCount === 0,
       importRecordId,
       status: 'success',
-      totalCount: rows.length,
-      successCount,
-      failedCount,
+      totalCount: totalStats.totalCount,
+      successCount: totalStats.successCount,
+      failedCount: totalStats.failedCount,
       skippedCount: 0,
-      ambiguityCount,
+      ambiguityCount: totalStats.ambiguityCount,
     };
   }
 
@@ -1055,13 +1070,13 @@ export class DataService {
   /**
    * 根据 coverMode 清理数据
    * - full: 清理全量数据
-   * - date: 清理受影响日期范围的数据（根据当前导入批次的数据日期）
+   * - date: 清理受影响日期范围的数据（根据当前批次的数据日期）
    * - append: 不清理
    */
   private async cleanupDataByCoverMode(
     type: ImportType,
     coverMode: CoverMode,
-    importBatchId: string
+    rows: Record<string, unknown>[]
   ): Promise<void> {
     if (coverMode === 'append') {
       return; // 追加模式不清理
@@ -1082,21 +1097,30 @@ export class DataService {
         await this.db.delete(unitSummary);
         await this.db.delete(ambiguitySplitResult);
       } else if (coverMode === 'date') {
-        // 获取当前批次涉及的日期范围
-        const dateRange = await this.db
-          .select({ reportTime: rawReport.reportTime })
-          .from(rawReport)
-          .where(eq(rawReport.importBatchId, importBatchId));
-        
-        const dates = [...new Set(dateRange.map(r => r.reportTime ? this.formatDateFromDate(r.reportTime) : null).filter(Boolean))];
+        // 从当前批次 rows 中提取日期范围
+        const dates = [...new Set(rows.map(r => {
+          const reportTime = r.report_time;
+          if (reportTime) {
+            const parsedDate = new Date(String(reportTime));
+            if (!isNaN(parsedDate.getTime())) {
+              return this.formatDateFromDate(parsedDate);
+            }
+          }
+          return null;
+        }).filter(Boolean))] as string[];
         
         if (dates.length > 0) {
           this.logger.log(`报工 date 模式：清理日期 ${dates.join(',')} 的数据`);
-          // 清理这些日期的 unit_summary 和歧义任务
           for (const date of dates) {
+            // 清理这些日期的原始报工数据
+            await this.db
+              .delete(rawReport)
+              .where(sql`DATE(${rawReport.reportTime}) = ${date}`);
+            // 清理这些日期的 unit_summary
             await this.db
               .delete(unitSummary)
               .where(eq(unitSummary.businessDate, date));
+            // 清理这些日期的歧义任务
             await this.db
               .delete(ambiguitySplitResult)
               .where(eq(ambiguitySplitResult.businessDate, date));
@@ -1113,16 +1137,17 @@ export class DataService {
           .update(unitSummary)
           .set({ attendanceCount: 0 });
       } else if (coverMode === 'date') {
-        const dateRange = await this.db
-          .select({ businessDate: rawAttendance.businessDate })
-          .from(rawAttendance)
-          .where(eq(rawAttendance.importBatchId, importBatchId));
-        
-        const dates = [...new Set(dateRange.map(r => r.businessDate).filter(Boolean))];
+        // 从当前批次 rows 中提取日期范围
+        const dates = [...new Set(rows.map(r => r.business_date).filter(Boolean))] as string[];
         
         if (dates.length > 0) {
           this.logger.log(`出勤 date 模式：清理日期 ${dates.join(',')} 的出勤数据`);
           for (const date of dates) {
+            // 清理这些日期的原始出勤数据
+            await this.db
+              .delete(rawAttendance)
+              .where(eq(rawAttendance.businessDate, date));
+            // 清理这些日期的 unit_summary 出勤计数
             await this.db
               .update(unitSummary)
               .set({ attendanceCount: 0 })

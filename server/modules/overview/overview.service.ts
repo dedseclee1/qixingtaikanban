@@ -41,12 +41,14 @@ export class OverviewService {
     const startDateStr = this.formatDate(startDate);
     const endDateStr = this.formatDate(endDate);
 
-    const unitDailySummaries = await this.db
+    // 按 productionUnit 聚合所有日期的数据
+    const unitDailySummariesRaw = await this.db
       .select({
         productionUnit: unitSummary.productionUnit,
         reportQuantity: unitSummary.reportQuantity,
         attendanceCount: unitSummary.attendanceCount,
         status: unitSummary.status,
+        businessDate: unitSummary.businessDate,
       })
       .from(unitSummary)
       .where(
@@ -56,6 +58,38 @@ export class OverviewService {
           isNull(unitSummary.spu)
         )
       );
+
+    // 按 productionUnit 聚合
+    const unitAggregationMap = new Map<string, { reportQuantity: number; attendanceCount: number; latestStatus: string; latestDate: string }>();
+    for (const item of unitDailySummariesRaw) {
+      if (!item.productionUnit) continue;
+      const existing = unitAggregationMap.get(item.productionUnit);
+      const itemDate = item.businessDate || '';
+      if (existing) {
+        existing.reportQuantity += item.reportQuantity ?? 0;
+        existing.attendanceCount += item.attendanceCount ?? 0;
+        // 保留最新日期的状态
+        if (itemDate > existing.latestDate) {
+          existing.latestStatus = item.status || 'pending';
+          existing.latestDate = itemDate;
+        }
+      } else {
+        unitAggregationMap.set(item.productionUnit, {
+          reportQuantity: item.reportQuantity ?? 0,
+          attendanceCount: item.attendanceCount ?? 0,
+          latestStatus: item.status || 'pending',
+          latestDate: itemDate,
+        });
+      }
+    }
+
+    // 转换为与原始代码兼容的格式
+    const unitDailySummaries = Array.from(unitAggregationMap.entries()).map(([productionUnit, data]) => ({
+      productionUnit,
+      reportQuantity: data.reportQuantity,
+      attendanceCount: data.attendanceCount,
+      status: data.latestStatus,
+    }));
 
     const unitSpuSummaries = await this.db
       .select({

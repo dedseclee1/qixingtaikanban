@@ -78,8 +78,9 @@ export class UnitService {
     }
 
     if (summaries.length > 0) {
-      const lastSummary = summaries[summaries.length - 1];
-      currentStatus = (lastSummary.status as UnitStatus) || 'pending';
+      // 按日期倒序查询后，第一个元素是最新日期的状态
+      const latestSummary = summaries[0];
+      currentStatus = (latestSummary.status as UnitStatus) || 'pending';
     }
 
     return {

@@ -84,9 +84,9 @@ const UnitCard = ({ unit, onUnitClick }: UnitCardProps) => {
         <Table>
           <TableHeader>
             <TableRow className="border-b-0">
-              <TableHead className="text-xs py-1 px-2 h-7">SPU</TableHead>
-              <TableHead className="text-xs text-right py-1 px-2 h-7">报工</TableHead>
-              <TableHead className="text-xs text-right py-1 px-2 h-7">出勤</TableHead>
+              <TableHead className="text-xs py-1 px-2 h-7">报工SPU</TableHead>
+              <TableHead className="text-xs text-right py-1 px-2 h-7">该SPU出勤人数</TableHead>
+              <TableHead className="text-xs text-right py-1 px-2 h-7">报工数量</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -95,6 +95,9 @@ const UnitCard = ({ unit, onUnitClick }: UnitCardProps) => {
                 <TableRow key={index} className="border-b-0">
                   <TableCell className="text-xs py-1 px-2">
                     {spu.spuName}
+                  </TableCell>
+                  <TableCell className="text-xs text-right py-1 px-2">
+                    {spu.attendanceCount}
                   </TableCell>
                   <TableCell className="text-xs text-right py-1 px-2">
                     {spu.reportQuantity}
