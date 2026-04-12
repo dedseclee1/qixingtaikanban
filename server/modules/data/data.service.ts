@@ -359,12 +359,14 @@ export class DataService {
     coverMode: CoverMode,
     totalRows: number
   ): Promise<UploadValidateResponse> {
+    const normalizedCoverMode: CoverMode = type === 'bom' ? 'full' : coverMode;
+
     const record = await this.db
       .insert(importRecord)
       .values({
         fileName,
         importType: type,
-        coverMode,
+        coverMode: normalizedCoverMode,
         status: 'success',
         totalCount: totalRows,
         failedCount: 0,
@@ -411,13 +413,15 @@ export class DataService {
       .from(importRecord)
       .where(eq(importRecord.id, importRecordId))
       .limit(1);
-    const coverMode = importRecordData[0]?.coverMode as CoverMode || 'full';
+    const requestedCoverMode = importRecordData[0]?.coverMode as CoverMode || 'full';
+    const normalizedCoverMode: CoverMode = type === 'bom' ? 'full' : requestedCoverMode;
+    const coverMode = normalizedCoverMode;
 
     // 第一批导入前，按 coverMode 清理旧数据
     const isFirstBatch = batchIndex === 0 || batchIndex === undefined;
-    if (isFirstBatch && coverMode !== 'append') {
+    if (isFirstBatch && normalizedCoverMode !== 'append') {
       this.logger.log(`第一批导入前清理数据: type=${type}, coverMode=${coverMode}`);
-      await this.cleanupDataByCoverMode(type, coverMode, rows);
+      await this.cleanupDataByCoverMode(type, normalizedCoverMode, rows);
     }
 
     if (type === 'bom') {
@@ -634,6 +638,7 @@ export class DataService {
         await this.db
           .update(importRecord)
           .set({
+            coverMode,
             status: 'success',
             totalCount: totalStats.totalCount,
             successCount: totalStats.successCount,

@@ -258,6 +258,14 @@ const DataManagementPage = () => {
     fetchRecords();
   }, [fetchRecords]);
 
+  useEffect(() => {
+    if (uploadType === 'bom' && coverMode !== 'full') {
+      setCoverMode('full');
+    }
+  }, [uploadType, coverMode]);
+
+  const effectiveCoverMode = uploadType === 'bom' ? 'full' : coverMode;
+
   const handleDownloadTemplate = async (type: 'bom' | 'report' | 'attendance') => {
     try {
       await downloadTemplate(type);
@@ -350,7 +358,7 @@ const DataManagementPage = () => {
       const result = await validateUpload({
         fileName: selectedFile.name,
         type: uploadType,
-        coverMode,
+        coverMode: effectiveCoverMode,
         totalRows: parsedRows.length,
       });
       setValidationResult(result);
@@ -508,6 +516,9 @@ const DataManagementPage = () => {
                 value={uploadType}
                 onValueChange={(v) => {
                   setUploadType(v as typeof uploadType);
+                  if (v === 'bom') {
+                    setCoverMode('full');
+                  }
                   setSelectedFile(null);
                   setParsedRows([]);
                   setValidationResult(null);
@@ -529,16 +540,25 @@ const DataManagementPage = () => {
             <div className="flex items-center gap-2">
               <span className="text-sm text-muted-foreground">覆盖模式</span>
               <Select
-                value={coverMode}
-                onValueChange={(v) => setCoverMode(v as typeof coverMode)}
+                value={effectiveCoverMode}
+                onValueChange={(v) => {
+                  if (uploadType !== 'bom') {
+                    setCoverMode(v as typeof coverMode);
+                  }
+                }}
+                disabled={uploadType === 'bom'}
               >
                 <SelectTrigger className="w-[160px]">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="full">全量覆盖</SelectItem>
-                  <SelectItem value="date">按日期覆盖</SelectItem>
-                  <SelectItem value="append">增量导入</SelectItem>
+                  {uploadType !== 'bom' && (
+                    <>
+                      <SelectItem value="date">按日期覆盖</SelectItem>
+                      <SelectItem value="append">增量导入</SelectItem>
+                    </>
+                  )}
                 </SelectContent>
               </Select>
             </div>

@@ -39,6 +39,16 @@ export class AmbiguityService {
     private readonly db: PostgresJsDatabase
   ) {}
 
+  private calculateSummaryStatus(reportQuantity: number, attendanceCount: number): 'normal' | 'abnormal' | 'pending' {
+    if (reportQuantity > 0) {
+      return 'normal';
+    }
+    if (attendanceCount > 0) {
+      return 'abnormal';
+    }
+    return 'pending';
+  }
+
   async getAmbiguityList(
     status: SplitStatus,
     page: number,
@@ -152,7 +162,11 @@ export class AmbiguityService {
 
         // 显式查找后更新/插入，避免 onConflictDoUpdate 依赖唯一约束
         const existing = await this.db
-          .select({ id: unitSummary.id, reportQuantity: unitSummary.reportQuantity })
+          .select({
+            id: unitSummary.id,
+            reportQuantity: unitSummary.reportQuantity,
+            attendanceCount: unitSummary.attendanceCount,
+          })
           .from(unitSummary)
           .where(
             and(
@@ -164,10 +178,13 @@ export class AmbiguityService {
           .limit(1);
 
         if (existing.length > 0) {
+          const nextReportQuantity = (existing[0].reportQuantity ?? 0) + detail.quantity;
+          const nextAttendanceCount = existing[0].attendanceCount ?? 0;
           await this.db
             .update(unitSummary)
             .set({
-              reportQuantity: (existing[0].reportQuantity ?? 0) + detail.quantity,
+              reportQuantity: nextReportQuantity,
+              status: this.calculateSummaryStatus(nextReportQuantity, nextAttendanceCount),
             })
             .where(eq(unitSummary.id, existing[0].id));
         } else {
