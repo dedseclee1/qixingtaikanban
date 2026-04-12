@@ -187,6 +187,65 @@ function parseBooleanLike(value: unknown): boolean {
   return false;
 }
 
+/**
+ * 检测出勤数据是否存在列错位
+ * 错位特征：is_counted 列出现出勤状态值，on_duty_time 列出现布尔值
+ */
+function detectAttendanceColumnMisalignment(rows: Record<string, unknown>[]): { isMisaligned: boolean; correctedCount: number } {
+  if (rows.length === 0) return { isMisaligned: false, correctedCount: 0 };
+
+  // 出勤状态值列表
+  const attendanceStatusValues = ['出勤', '缺勤', '请假', '迟到', '早退', '旷工'];
+  // 布尔值列表
+  const booleanLikeValues = ['是', '否', '计入', '不计入', 'true', 'false', '1', '0'];
+
+  let misalignedCount = 0;
+
+  for (const row of rows) {
+    const isCountedVal = String(row.is_counted || '').trim();
+    const onDutyTimeVal = String(row.on_duty_time || '').trim();
+
+    // 检测错位特征
+    const isCountedLooksLikeStatus = attendanceStatusValues.some(v => isCountedVal.includes(v));
+    const onDutyTimeLooksLikeBoolean = booleanLikeValues.some(v => onDutyTimeVal.toLowerCase() === v.toLowerCase());
+
+    if (isCountedLooksLikeStatus && onDutyTimeLooksLikeBoolean) {
+      misalignedCount++;
+    }
+  }
+
+  // 如果超过30%的数据出现错位特征，认为是列错位
+  const isMisaligned = misalignedCount > 0 && (misalignedCount / rows.length) > 0.3;
+
+  return { isMisaligned, correctedCount: isMisaligned ? misalignedCount : 0 };
+}
+
+/**
+ * 修正列错位的出勤数据
+ * 错位时：
+ * - attendance_status = is_counted (原值)
+ * - is_counted = on_duty_time (原值)
+ * - on_duty_time = off_duty_time (原值)
+ * - off_duty_time = attendance_status (原值)
+ */
+function correctAttendanceColumnMisalignment(row: Record<string, unknown>): Record<string, unknown> {
+  const corrected = { ...row };
+
+  // 保存原始值
+  const originalIsCounted = row.is_counted;
+  const originalOnDutyTime = row.on_duty_time;
+  const originalOffDutyTime = row.off_duty_time;
+  const originalAttendanceStatus = row.attendance_status;
+
+  // 修正错位
+  corrected.attendance_status = originalIsCounted;
+  corrected.is_counted = originalOnDutyTime;
+  corrected.on_duty_time = originalOffDutyTime;
+  corrected.off_duty_time = originalAttendanceStatus;
+
+  return corrected;
+}
+
 @Injectable()
 export class DataService {
   private readonly logger = new Logger(DataService.name);
@@ -257,7 +316,7 @@ export class DataService {
       '周转箱记录号',
     ];
 
-    // 定义出勤模板字段顺序
+    // 定义出勤模板字段顺序（与源文件一致）
     const ATTENDANCE_TEMPLATE_HEADERS = [
       '业务日期',
       '班次',
@@ -266,10 +325,10 @@ export class DataService {
       '归属单元',
       '实际出勤单元',
       '实际出勤SPU',
+      '出勤状态',
       '计入出勤',
       '上班打卡时间',
       '下班打卡时间',
-      '出勤状态',
       '班组',
       '备注',
     ];
@@ -491,25 +550,54 @@ export class DataService {
       }
     } else if (type === 'attendance') {
       try {
+        // 检测列错位
+        const { isMisaligned, correctedCount } = detectAttendanceColumnMisalignment(rows);
+        if (isMisaligned) {
+          this.logger.warn(`检测到出勤文件列顺序错位，将自动修正 ${correctedCount} 条记录`);
+        }
+
         const attendanceRows = rows.map((row) => {
+          // 如果需要修正列错位
+          const correctedRow = isMisaligned ? correctAttendanceColumnMisalignment(row) : row;
+
           // 先取 actual_attend_unit，若为空再取 belong_unit
-          const rawUnit = (row.actual_attend_unit as string) || (row.belong_unit as string) || null;
+          const rawUnit = (correctedRow.actual_attend_unit as string) || (correctedRow.belong_unit as string) || null;
           // 进行归一化处理
           const normalizedUnit = this.normalizeAttendanceUnit(rawUnit);
 
+          // 将时间字符串转换为 Date 对象
+          const parseTimeString = (timeStr: unknown, businessDate: string | null): Date | null => {
+            if (!timeStr || !businessDate) return null;
+            const time = String(timeStr).trim();
+            if (!time) return null;
+            // 支持格式：08:00, 8:00, 08:00:00
+            const match = time.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+            if (!match) return null;
+            const hours = parseInt(match[1], 10);
+            const minutes = parseInt(match[2], 10);
+            const seconds = match[3] ? parseInt(match[3], 10) : 0;
+            const date = new Date(businessDate);
+            date.setHours(hours, minutes, seconds, 0);
+            return date;
+          };
+
+          const businessDate = (correctedRow.business_date as string) || null;
+
           return {
             importBatchId: importRecordId,
-            businessDate: (row.business_date as string) || null,
-            shift: (row.shift as string) || null,
-            employeeNo: (row.employee_no as string) || null,
-            employeeName: (row.employee_name as string) || null,
-            belongUnit: (row.belong_unit as string) || null,
-            actualAttendUnit: (row.actual_attend_unit as string) || null,
-            actualAttendSpu: (row.actual_attend_spu as string) || null,
-            attendanceStatus: (row.attendance_status as string) || null,
-            isCounted: parseBooleanLike(row.is_counted),
+            businessDate,
+            shift: (correctedRow.shift as string) || null,
+            employeeNo: (correctedRow.employee_no as string) || null,
+            employeeName: (correctedRow.employee_name as string) || null,
+            belongUnit: (correctedRow.belong_unit as string) || null,
+            actualAttendUnit: (correctedRow.actual_attend_unit as string) || null,
+            actualAttendSpu: (correctedRow.actual_attend_spu as string) || null,
+            attendanceStatus: (correctedRow.attendance_status as string) || null,
+            isCounted: parseBooleanLike(correctedRow.is_counted),
+            onDutyTime: parseTimeString(correctedRow.on_duty_time, businessDate),
+            offDutyTime: parseTimeString(correctedRow.off_duty_time, businessDate),
             normalizedUnit,
-            extraData: row,
+            extraData: correctedRow,
           };
         });
 
