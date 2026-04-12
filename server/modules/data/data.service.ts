@@ -396,8 +396,14 @@ export class DataService {
     let batchAmbiguityCount = 0;
 
     // 累计统计（整份文件）
-    const totalStats = cumulativeStats || { totalCount: 0, successCount: 0, failedCount: 0, ambiguityCount: 0 };
-    totalStats.totalCount += rows.length;
+    // 如果前端传了 cumulativeStats，直接使用传入的累计值，避免重复累加
+    const totalStats = cumulativeStats
+      ? { ...cumulativeStats }
+      : { totalCount: 0, successCount: 0, failedCount: 0, ambiguityCount: 0 };
+    // 只有当前端没有传入 cumulativeStats 时，才累加当前批次行数
+    if (!cumulativeStats) {
+      totalStats.totalCount += rows.length;
+    }
 
     // 查询导入记录的 coverMode
     const importRecordData = await this.db
@@ -1236,10 +1242,13 @@ export class DataService {
         this.logger.log('报工 full 模式：清理全量 raw_report，重置 unit_summary 报工数量');
         await this.db.delete(rawReport);
         await this.db.delete(ambiguitySplitResult);
-        // 重置所有 unit_summary 的报工数量为0，保留出勤数据
+        // 重置所有 unit_summary 的报工数量为0，保留出勤数据，根据出勤数重算 status
         await this.db
           .update(unitSummary)
-          .set({ reportQuantity: 0 });
+          .set({
+            reportQuantity: 0,
+            status: sql`CASE WHEN ${unitSummary.attendanceCount} > 0 THEN 'abnormal' ELSE 'pending' END`,
+          });
       } else if (coverMode === 'date') {
         // 从当前批次 rows 中提取日期范围
         const dates = [...new Set(rows.map(r => {
@@ -1260,10 +1269,13 @@ export class DataService {
             await this.db
               .delete(rawReport)
               .where(sql`DATE(${rawReport.reportTime}) = ${date}`);
-            // 重置这些日期的 unit_summary 报工数量为0，保留出勤数据
+            // 重置这些日期的 unit_summary 报工数量为0，保留出勤数据，根据出勤数重算 status
             await this.db
               .update(unitSummary)
-              .set({ reportQuantity: 0 })
+              .set({
+                reportQuantity: 0,
+                status: sql`CASE WHEN ${unitSummary.attendanceCount} > 0 THEN 'abnormal' ELSE 'pending' END`,
+              })
               .where(eq(unitSummary.businessDate, date));
             // 清理这些日期的歧义任务
             await this.db
@@ -1279,10 +1291,13 @@ export class DataService {
       if (coverMode === 'full') {
         this.logger.log('出勤 full 模式：清理全量 raw_attendance 和 unit_summary 出勤数据');
         await this.db.delete(rawAttendance);
-        // 清理 unit_summary 中的出勤计数（重置为0）
+        // 清理 unit_summary 中的出勤计数（重置为0），根据报工数重算 status
         await this.db
           .update(unitSummary)
-          .set({ attendanceCount: 0 });
+          .set({
+            attendanceCount: 0,
+            status: sql`CASE WHEN ${unitSummary.reportQuantity} > 0 THEN 'normal' ELSE 'pending' END`,
+          });
       } else if (coverMode === 'date') {
         // 从当前批次 rows 中提取日期范围
         const dates = [...new Set(rows.map(r => r.business_date).filter(Boolean))] as string[];
@@ -1294,10 +1309,13 @@ export class DataService {
             await this.db
               .delete(rawAttendance)
               .where(eq(rawAttendance.businessDate, date));
-            // 清理这些日期的 unit_summary 出勤计数
+            // 清理这些日期的 unit_summary 出勤计数，根据报工数重算 status
             await this.db
               .update(unitSummary)
-              .set({ attendanceCount: 0 })
+              .set({
+                attendanceCount: 0,
+                status: sql`CASE WHEN ${unitSummary.reportQuantity} > 0 THEN 'normal' ELSE 'pending' END`,
+              })
               .where(eq(unitSummary.businessDate, date));
           }
         }
@@ -1331,12 +1349,15 @@ export class DataService {
 
     this.logger.log(`重新汇总出勤数据: 日期 ${dates.join(',')}`);
 
-    // 先清零这些日期的 attendanceCount，避免重复累加
+    // 先清零这些日期的 attendanceCount，避免重复累加，根据报工数重算 status
     await this.db
       .update(unitSummary)
-      .set({ attendanceCount: 0 })
+      .set({
+        attendanceCount: 0,
+        status: sql`CASE WHEN ${unitSummary.reportQuantity} > 0 THEN 'normal' ELSE 'pending' END`,
+      })
       .where(inArray(unitSummary.businessDate, dates));
-    this.logger.log(`已清零 ${dates.join(',')} 的 attendanceCount`);
+    this.logger.log(`已清零 ${dates.join(',')} 的 attendanceCount 并重算 status`);
 
     // 查询这些日期的所有出勤记录
     const records = await this.db
@@ -1449,7 +1470,8 @@ export class DataService {
       await this.db.delete(unitSummary);
       this.logger.log('已清空 unit_summary 表');
 
-      // 2. 重新汇总所有报工数据（只统计 mappingStatus = success 的记录）
+      // 2. 重新汇总所有报工数据（只统计 mappingStatus = success 且非歧义拆分的记录）
+      // 注意：ambiguityId 不为空的记录表示来自歧义拆分，这些记录已从 ambiguity_split_result 汇总，避免重复计数
       const reportRecords = await this.db
         .select({
           reportTime: rawReport.reportTime,
@@ -1461,7 +1483,12 @@ export class DataService {
           importBatchId: rawReport.importBatchId,
         })
         .from(rawReport)
-        .where(eq(rawReport.mappingStatus, 'success'));
+        .where(
+          and(
+            eq(rawReport.mappingStatus, 'success'),
+            sql`${rawReport.ambiguityId} IS NULL`
+          )
+        );
 
       // 批量查询 productCode -> spu 映射
       const productCodes = [...new Set(reportRecords.map(r => r.productCode).filter(Boolean))];
