@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { useParams, useNavigate, Link } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { format } from 'date-fns';
 import {
   getUnitSummary,
@@ -33,6 +33,11 @@ import { Spinner } from '@/components/ui/spinner';
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle, EmptyDescription } from '@/components/ui/empty';
 import { AlertCircle, ArrowLeft, CalendarIcon, ClipboardList, Users } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import {
+  getOverviewDateRangeFromState,
+  getTodayOverviewDateRange,
+  parseRouteDate,
+} from '@/utils/overview-date-route-state';
 import ReactECharts from 'echarts-for-react';
 import type {
   UnitSummary,
@@ -70,10 +75,19 @@ const getStatusLabel = (status: string) => {
 const UnitDetailPage = () => {
   const { unitId } = useParams<{ unitId: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
   const decodedUnitId = unitId ? decodeURIComponent(unitId) : '';
+  const overviewDateRangeFromState = getOverviewDateRangeFromState(location.state);
+  const overviewDateRange =
+    overviewDateRangeFromState ??
+    getTodayOverviewDateRange();
 
-  const [startDate, setStartDate] = useState<Date | undefined>();
-  const [endDate, setEndDate] = useState<Date | undefined>();
+  const [startDate, setStartDate] = useState<Date | undefined>(() =>
+    parseRouteDate(overviewDateRange.startDate)
+  );
+  const [endDate, setEndDate] = useState<Date | undefined>(() =>
+    parseRouteDate(overviewDateRange.endDate)
+  );
   const [summary, setSummary] = useState<UnitSummary | null>(null);
   const [spuDetails, setSpuDetails] = useState<UnitSpuDetail[]>([]);
   const [exceptions, setExceptions] = useState<UnitException[]>([]);
@@ -109,12 +123,6 @@ const UnitDetailPage = () => {
   }, [decodedUnitId, startDate, endDate]);
 
   useEffect(() => {
-    const today = new Date();
-    setStartDate(today);
-    setEndDate(today);
-  }, []);
-
-  useEffect(() => {
     if (startDate && endDate) {
       fetchData();
     }
@@ -126,6 +134,15 @@ const UnitDetailPage = () => {
 
   const handleEndDateChange = (date: Date | undefined) => {
     setEndDate(date);
+  };
+
+  const handleBackToOverview = () => {
+    if (overviewDateRangeFromState) {
+      navigate(-1);
+      return;
+    }
+
+    navigate('/');
   };
 
   if (loading) {
@@ -223,7 +240,7 @@ const UnitDetailPage = () => {
   return (
     <div className="flex flex-col gap-4 max-w-[1600px]">
       <div className="flex flex-wrap items-center gap-3 p-4 bg-card border border-border rounded-sm">
-        <Button variant="outline" onClick={() => navigate(-1)}>
+        <Button variant="outline" onClick={handleBackToOverview}>
           <ArrowLeft className="mr-1 h-4 w-4" />
           返回总览
         </Button>

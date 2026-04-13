@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   getOverviewStats,
   getOverviewUnits,
@@ -10,6 +10,11 @@ import { UnitMatrix } from './UnitMatrix';
 import { Spinner } from '@/components/ui/spinner';
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle, EmptyDescription } from '@/components/ui/empty';
 import { AlertCircle } from 'lucide-react';
+import {
+  buildOverviewDateRouteState,
+  getOverviewDateRangeFromState,
+  getTodayOverviewDateRange,
+} from '@/utils/overview-date-route-state';
 import type {
   OverviewStats,
   OverviewUnit,
@@ -17,8 +22,12 @@ import type {
 
 const OverviewPage = () => {
   const navigate = useNavigate();
-  const [startDate, setStartDate] = useState<string>('');
-  const [endDate, setEndDate] = useState<string>('');
+  const location = useLocation();
+  const initialDateRange =
+    getOverviewDateRangeFromState(location.state) ??
+    getTodayOverviewDateRange();
+  const [startDate, setStartDate] = useState<string>(initialDateRange.startDate);
+  const [endDate, setEndDate] = useState<string>(initialDateRange.endDate);
   const [stats, setStats] = useState<OverviewStats | null>(null);
   const [units, setUnits] = useState<OverviewUnit[]>([]);
   const [loading, setLoading] = useState(true);
@@ -45,13 +54,52 @@ const OverviewPage = () => {
     fetchData();
   }, [fetchData]);
 
+  useEffect(() => {
+    const routeDateRange = getOverviewDateRangeFromState(location.state);
+
+    if (
+      routeDateRange?.startDate === startDate &&
+      routeDateRange?.endDate === endDate
+    ) {
+      return;
+    }
+
+    navigate(
+      {
+        pathname: location.pathname,
+        search: location.search,
+        hash: location.hash,
+      },
+      {
+        replace: true,
+        state: buildOverviewDateRouteState(
+          { startDate, endDate },
+          location.state
+        ),
+      }
+    );
+  }, [
+    endDate,
+    location.hash,
+    location.pathname,
+    location.search,
+    location.state,
+    navigate,
+    startDate,
+  ]);
+
   const handleDateChange = (start: string, end: string) => {
     setStartDate(start);
     setEndDate(end);
   };
 
   const handleUnitClick = (unitId: string) => {
-    navigate(`/unit/${encodeURIComponent(unitId)}`);
+    navigate(`/unit/${encodeURIComponent(unitId)}`, {
+      state: buildOverviewDateRouteState(
+        { startDate, endDate },
+        location.state
+      ),
+    });
   };
 
   if (loading) {

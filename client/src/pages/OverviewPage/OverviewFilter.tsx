@@ -88,7 +88,7 @@ export const OverviewFilter = ({
     const today = new Date();
     setLocalStartDate(today);
     setLocalEndDate(today);
-    onDateChange('', '');
+    onDateChange(format(today, 'yyyy-MM-dd'), format(today, 'yyyy-MM-dd'));
   };
 
   return (
