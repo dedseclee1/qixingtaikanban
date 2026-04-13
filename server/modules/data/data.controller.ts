@@ -77,6 +77,7 @@ export class DataController {
       rows: Record<string, unknown>[];
       isLastBatch?: boolean;
       batchIndex?: number;
+      cumulativeStats?: { totalCount: number; successCount: number; failedCount: number; ambiguityCount: number };
     }
   ): Promise<UploadConfirmResponse> {
     return this.dataService.confirmImport(
@@ -84,7 +85,8 @@ export class DataController {
       body.type,
       body.rows,
       body.isLastBatch,
-      body.batchIndex
+      body.batchIndex,
+      body.cumulativeStats
     );
   }
 
@@ -109,5 +111,17 @@ export class DataController {
     } catch (err) {
       return { success: false, message: String(err) };
     }
+  }
+
+  @Post('rebuild-summary')
+  @NeedLogin()
+  async rebuildUnitSummary(): Promise<{
+    success: boolean;
+    message: string;
+    reportSummaryCount: number;
+    attendanceSummaryCount: number;
+    ambiguitySummaryCount: number;
+  }> {
+    return this.dataService.rebuildUnitSummary();
   }
 }

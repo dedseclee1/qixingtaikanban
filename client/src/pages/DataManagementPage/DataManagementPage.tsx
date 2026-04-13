@@ -170,20 +170,26 @@ const REPORT_HEADER_MAP: Record<string, string> = {
 };
 
 const ATTENDANCE_HEADER_MAP: Record<string, string> = {
-  // 中文表头映射
+  // 中文表头映射（与系统下载模板一致的主表头）
   '业务日期': 'business_date',
   '班次': 'shift',
   '员工工号': 'employee_no',
   '员工姓名': 'employee_name',
-  '所属单元': 'belong_unit',
+  '归属单元': 'belong_unit',
   '实际出勤单元': 'actual_attend_unit',
   '实际出勤SPU': 'actual_attend_spu',
+  '计入出勤': 'is_counted',
+  '上班打卡时间': 'on_duty_time',
+  '下班打卡时间': 'off_duty_time',
   '出勤状态': 'attendance_status',
-  '是否计入': 'is_counted',
-  '上班时间': 'on_duty_time',
-  '下班时间': 'off_duty_time',
   '班组': 'team',
   '备注': 'remark',
+  // 向后兼容旧模板和历史模板（别名映射）
+  '所属单元': 'belong_unit',           // 别名：归属单元/所属单元
+  '是否计入': 'is_counted',            // 别名：计入出勤/是否计入
+  '是否计入出勤': 'is_counted',        // 别名：计入出勤/是否计入出勤
+  '上班时间': 'on_duty_time',          // 别名：上班打卡时间/上班时间
+  '下班时间': 'off_duty_time',         // 别名：下班打卡时间/下班时间
   // 英文表头映射（兼容旧模板）
   'business_date': 'business_date',
   'shift': 'shift',
@@ -252,6 +258,14 @@ const DataManagementPage = () => {
     fetchRecords();
   }, [fetchRecords]);
 
+  useEffect(() => {
+    if (uploadType === 'bom' && coverMode !== 'full') {
+      setCoverMode('full');
+    }
+  }, [uploadType, coverMode]);
+
+  const effectiveCoverMode = uploadType === 'bom' ? 'full' : coverMode;
+
   const handleDownloadTemplate = async (type: 'bom' | 'report' | 'attendance') => {
     try {
       await downloadTemplate(type);
@@ -270,6 +284,9 @@ const DataManagementPage = () => {
     }
   };
 
+  // 出勤导入必填字段
+  const ATTENDANCE_REQUIRED_FIELDS = ['business_date', 'employee_no', 'actual_attend_unit', 'is_counted'];
+
   const parseExcel = (file: File) => {
     const reader = new FileReader();
     reader.onload = (e) => {
@@ -282,6 +299,36 @@ const DataManagementPage = () => {
         const headers = json[0];
         logger.debug('Excel表头', { headers, sheetName });
         const headerMap = HEADER_MAPS[uploadType];
+
+        // 检查实际映射到的内部字段
+        const mappedFields = new Set<string>();
+        headers.forEach((header) => {
+          const fieldName = headerMap?.[header];
+          if (fieldName) {
+            mappedFields.add(fieldName);
+          }
+        });
+        logger.debug('实际映射到的字段', { mappedFields: Array.from(mappedFields) });
+
+        // 出勤导入必填字段校验
+        if (uploadType === 'attendance') {
+          const missingFields = ATTENDANCE_REQUIRED_FIELDS.filter(f => !mappedFields.has(f));
+          if (missingFields.length > 0) {
+            const fieldNameMap: Record<string, string> = {
+              business_date: '业务日期',
+              employee_no: '员工工号',
+              actual_attend_unit: '实际出勤单元',
+              is_counted: '计入出勤(或是否计入)',
+            };
+            toast.error(`表头识别失败：缺少必填字段 "${missingFields.map(f => fieldNameMap[f]).join('", "')}"，请使用系统下载的模板或检查表头名称`, {
+              duration: 5000,
+            });
+            setSelectedFile(null);
+            setParsedRows([]);
+            return;
+          }
+        }
+
         const rows = json.slice(1).map((row, idx) => {
           const obj: Record<string, unknown> = {};
           headers.forEach((header, index) => {
@@ -297,6 +344,7 @@ const DataManagementPage = () => {
         setParsedRows(rows);
       } catch (err) {
         logger.error('解析Excel失败', err);
+        toast.error('解析Excel失败，请检查文件格式');
       }
     };
     reader.readAsArrayBuffer(file);
@@ -310,7 +358,7 @@ const DataManagementPage = () => {
       const result = await validateUpload({
         fileName: selectedFile.name,
         type: uploadType,
-        coverMode,
+        coverMode: effectiveCoverMode,
         totalRows: parsedRows.length,
       });
       setValidationResult(result);
@@ -340,27 +388,47 @@ const DataManagementPage = () => {
       const totalRows = parsedRows.length;
       let totalSuccess = 0;
       let totalFailed = 0;
+      let lastAmbiguityCount = 0;
+
+      // 累计统计对象，跨批次传递
+      const cumulativeStats = {
+        totalCount: 0,
+        successCount: 0,
+        failedCount: 0,
+        ambiguityCount: 0,
+      };
 
       for (let i = 0; i < totalRows; i += BATCH_SIZE) {
         const batch = parsedRows.slice(i, i + BATCH_SIZE);
         const isLastBatch = i + BATCH_SIZE >= totalRows;
+        const batchIndex = Math.floor(i / BATCH_SIZE);
 
-        logger.debug(`发送第${Math.floor(i / BATCH_SIZE) + 1}批数据`, {
+        logger.debug(`发送第${batchIndex + 1}批数据`, {
           batchSize: batch.length,
           start: i,
           end: Math.min(i + BATCH_SIZE, totalRows),
         });
+
+        // 更新累计统计（当前批次数据量）
+        cumulativeStats.totalCount += batch.length;
 
         const result = await confirmImport({
           importRecordId: validationResult.importRecordId,
           type: uploadType,
           rows: batch,
           isLastBatch,
-          batchIndex: Math.floor(i / BATCH_SIZE),
+          batchIndex,
+          cumulativeStats: batchIndex > 0 ? cumulativeStats : undefined,
         });
 
-        totalSuccess += result.successCount || batch.length;
-        totalFailed += result.failedCount || 0;
+        // 后端返回的是累计值，更新本地累计
+        cumulativeStats.successCount = result.successCount || 0;
+        cumulativeStats.failedCount = result.failedCount || 0;
+        cumulativeStats.ambiguityCount = result.ambiguityCount || 0;
+
+        totalSuccess = result.successCount || 0;
+        totalFailed = result.failedCount || 0;
+        lastAmbiguityCount = result.ambiguityCount || 0;
 
         // 显示进度
         if (totalRows > BATCH_SIZE) {
@@ -368,7 +436,7 @@ const DataManagementPage = () => {
         }
       }
 
-      logger.debug('导入完成', { totalSuccess, totalFailed });
+      logger.debug('导入完成', { totalSuccess, totalFailed, ambiguityCount: lastAmbiguityCount });
       setImportResult({
         success: totalFailed === 0,
         importRecordId: validationResult.importRecordId,
@@ -377,7 +445,7 @@ const DataManagementPage = () => {
         successCount: totalSuccess,
         failedCount: totalFailed,
         skippedCount: 0,
-        ambiguityCount: 0,
+        ambiguityCount: lastAmbiguityCount,
       });
       setShowConfirmDialog(false);
       setShowResultDialog(true);
@@ -448,6 +516,9 @@ const DataManagementPage = () => {
                 value={uploadType}
                 onValueChange={(v) => {
                   setUploadType(v as typeof uploadType);
+                  if (v === 'bom') {
+                    setCoverMode('full');
+                  }
                   setSelectedFile(null);
                   setParsedRows([]);
                   setValidationResult(null);
@@ -469,16 +540,25 @@ const DataManagementPage = () => {
             <div className="flex items-center gap-2">
               <span className="text-sm text-muted-foreground">覆盖模式</span>
               <Select
-                value={coverMode}
-                onValueChange={(v) => setCoverMode(v as typeof coverMode)}
+                value={effectiveCoverMode}
+                onValueChange={(v) => {
+                  if (uploadType !== 'bom') {
+                    setCoverMode(v as typeof coverMode);
+                  }
+                }}
+                disabled={uploadType === 'bom'}
               >
                 <SelectTrigger className="w-[160px]">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="full">全量覆盖</SelectItem>
-                  <SelectItem value="date">按日期覆盖</SelectItem>
-                  <SelectItem value="append">增量导入</SelectItem>
+                  {uploadType !== 'bom' && (
+                    <>
+                      <SelectItem value="date">按日期覆盖</SelectItem>
+                      <SelectItem value="append">增量导入</SelectItem>
+                    </>
+                  )}
                 </SelectContent>
               </Select>
             </div>

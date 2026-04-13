@@ -41,12 +41,14 @@ export class OverviewService {
     const startDateStr = this.formatDate(startDate);
     const endDateStr = this.formatDate(endDate);
 
-    const unitDailySummaries = await this.db
+    // 按 productionUnit 聚合所有日期的数据
+    const unitDailySummariesRaw = await this.db
       .select({
         productionUnit: unitSummary.productionUnit,
         reportQuantity: unitSummary.reportQuantity,
         attendanceCount: unitSummary.attendanceCount,
         status: unitSummary.status,
+        businessDate: unitSummary.businessDate,
       })
       .from(unitSummary)
       .where(
@@ -56,6 +58,38 @@ export class OverviewService {
           isNull(unitSummary.spu)
         )
       );
+
+    // 按 productionUnit 聚合
+    const unitAggregationMap = new Map<string, { reportQuantity: number; attendanceCount: number; latestStatus: string; latestDate: string }>();
+    for (const item of unitDailySummariesRaw) {
+      if (!item.productionUnit) continue;
+      const existing = unitAggregationMap.get(item.productionUnit);
+      const itemDate = item.businessDate || '';
+      if (existing) {
+        existing.reportQuantity += item.reportQuantity ?? 0;
+        existing.attendanceCount += item.attendanceCount ?? 0;
+        // 保留最新日期的状态
+        if (itemDate > existing.latestDate) {
+          existing.latestStatus = item.status || 'pending';
+          existing.latestDate = itemDate;
+        }
+      } else {
+        unitAggregationMap.set(item.productionUnit, {
+          reportQuantity: item.reportQuantity ?? 0,
+          attendanceCount: item.attendanceCount ?? 0,
+          latestStatus: item.status || 'pending',
+          latestDate: itemDate,
+        });
+      }
+    }
+
+    // 转换为与原始代码兼容的格式
+    const unitDailySummaries = Array.from(unitAggregationMap.entries()).map(([productionUnit, data]) => ({
+      productionUnit,
+      reportQuantity: data.reportQuantity,
+      attendanceCount: data.attendanceCount,
+      status: data.latestStatus,
+    }));
 
     const unitSpuSummaries = await this.db
       .select({
@@ -132,14 +166,14 @@ export class OverviewService {
     const startDateStr = this.formatDate(startDate);
     const endDateStr = this.formatDate(endDate);
 
-    const unitSummaries = await this.db
+    // 查询所有单元级汇总（不含SPU维度），并按 productionUnit 聚合
+    const unitSummariesRaw = await this.db
       .select({
         productionUnit: unitSummary.productionUnit,
-        spu: unitSummary.spu,
-        spuName: unitSummary.spuName,
         reportQuantity: unitSummary.reportQuantity,
         attendanceCount: unitSummary.attendanceCount,
         status: unitSummary.status,
+        businessDate: unitSummary.businessDate,
       })
       .from(unitSummary)
       .where(
@@ -149,6 +183,38 @@ export class OverviewService {
           isNull(unitSummary.spu)
         )
       );
+
+    // 按 productionUnit 聚合所有日期的数据
+    const unitAggregationMap = new Map<string, { reportQuantity: number; attendanceCount: number; latestStatus: UnitStatus; latestDate: string }>();
+    for (const item of unitSummariesRaw) {
+      if (!item.productionUnit) continue;
+      const existing = unitAggregationMap.get(item.productionUnit);
+      const itemDate = item.businessDate || '';
+      if (existing) {
+        existing.reportQuantity += item.reportQuantity ?? 0;
+        existing.attendanceCount += item.attendanceCount ?? 0;
+        // 保留最新日期的状态
+        if (itemDate > existing.latestDate) {
+          existing.latestStatus = (item.status as UnitStatus) || 'pending';
+          existing.latestDate = itemDate;
+        }
+      } else {
+        unitAggregationMap.set(item.productionUnit, {
+          reportQuantity: item.reportQuantity ?? 0,
+          attendanceCount: item.attendanceCount ?? 0,
+          latestStatus: (item.status as UnitStatus) || 'pending',
+          latestDate: itemDate,
+        });
+      }
+    }
+
+    // 转换为兼容格式
+    const unitSummaries = Array.from(unitAggregationMap.entries()).map(([productionUnit, data]) => ({
+      productionUnit,
+      reportQuantity: data.reportQuantity,
+      attendanceCount: data.attendanceCount,
+      status: data.latestStatus,
+    }));
 
     const unitSpuSummaries = await this.db
       .select({
@@ -167,19 +233,32 @@ export class OverviewService {
         )
       );
 
-    const unitsByProductionUnit: Record<string, UnitSpuItem[]> = {};
+    // 按 (productionUnit, spu) 聚合 SPU 数据
+    const spuAggregationMap = new Map<string, { spuName: string; reportQuantity: number; attendanceCount: number }>();
     for (const item of unitSpuSummaries) {
-      const unit = item.productionUnit;
-      if (!unitsByProductionUnit[unit]) {
-        unitsByProductionUnit[unit] = [];
-      }
-      if (item.spu) {
-        unitsByProductionUnit[unit].push({
+      if (!item.productionUnit || !item.spu) continue;
+      const key = `${item.productionUnit}|${item.spu}`;
+      const existing = spuAggregationMap.get(key);
+      if (existing) {
+        existing.reportQuantity += item.reportQuantity ?? 0;
+        existing.attendanceCount += item.attendanceCount ?? 0;
+      } else {
+        spuAggregationMap.set(key, {
           spuName: item.spuName || item.spu,
           reportQuantity: item.reportQuantity ?? 0,
           attendanceCount: item.attendanceCount ?? 0,
         });
       }
+    }
+
+    // 按生产单元分组
+    const unitsByProductionUnit: Record<string, UnitSpuItem[]> = {};
+    for (const [key, data] of spuAggregationMap) {
+      const [unit] = key.split('|');
+      if (!unitsByProductionUnit[unit]) {
+        unitsByProductionUnit[unit] = [];
+      }
+      unitsByProductionUnit[unit].push(data);
     }
 
     const result: OverviewUnit[] = [];

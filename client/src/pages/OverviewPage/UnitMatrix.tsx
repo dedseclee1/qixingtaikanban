@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -10,7 +11,7 @@ import {
 } from '@/components/ui/table';
 import { Button } from '@/components/ui/button';
 import { Eye } from 'lucide-react';
-import type { OverviewUnit } from '@shared/api.interface';
+import type { OverviewUnit, UnitSpuItem } from '@shared/api.interface';
 
 interface UnitMatrixProps {
   units: OverviewUnit[];
@@ -43,6 +44,94 @@ const getStatusLabel = (status: string) => {
   }
 };
 
+// 排序并取前3条SPU
+const getTopSpuList = (spuList: UnitSpuItem[]): UnitSpuItem[] => {
+  return [...spuList]
+    .sort((a, b) => {
+      // 先按报工数量倒序
+      if (b.reportQuantity !== a.reportQuantity) {
+        return b.reportQuantity - a.reportQuantity;
+      }
+      // 其次按出勤人数倒序
+      return b.attendanceCount - a.attendanceCount;
+    })
+    .slice(0, 3);
+};
+
+interface UnitCardProps {
+  unit: OverviewUnit;
+  onUnitClick: (unitId: string) => void;
+}
+
+const UnitCard = ({ unit, onUnitClick }: UnitCardProps) => {
+  const topSpuList = useMemo(() => getTopSpuList(unit.spuList), [unit.spuList]);
+  const hasData = unit.spuList.length > 0;
+
+  return (
+    <Card className="border border-border overflow-hidden hover:shadow-sm transition-shadow">
+      <CardHeader className="p-3 pb-2 flex flex-row items-center justify-between">
+        <CardTitle className="text-sm font-semibold">
+          {unit.unitName}
+        </CardTitle>
+        <Badge
+          variant="default"
+          className={getStatusColor(unit.status)}
+        >
+          {getStatusLabel(unit.status)}
+        </Badge>
+      </CardHeader>
+      <CardContent className="p-3 pt-0">
+        <Table>
+          <TableHeader>
+            <TableRow className="border-b-0">
+              <TableHead className="text-xs py-1 px-2 h-7">报工SPU</TableHead>
+              <TableHead className="text-xs text-right py-1 px-2 h-7">该SPU出勤人数</TableHead>
+              <TableHead className="text-xs text-right py-1 px-2 h-7">报工数量</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {hasData ? (
+              topSpuList.map((spu, index) => (
+                <TableRow key={index} className="border-b-0">
+                  <TableCell className="text-xs py-1 px-2">
+                    {spu.spuName}
+                  </TableCell>
+                  <TableCell className="text-xs text-right py-1 px-2">
+                    {spu.attendanceCount}
+                  </TableCell>
+                  <TableCell className="text-xs text-right py-1 px-2">
+                    {spu.reportQuantity}
+                  </TableCell>
+                </TableRow>
+              ))
+            ) : (
+              <TableRow className="border-b-0">
+                <TableCell className="text-xs py-1 px-2 text-muted-foreground">—</TableCell>
+                <TableCell className="text-xs text-right py-1 px-2 text-muted-foreground">—</TableCell>
+                <TableCell className="text-xs text-right py-1 px-2 text-muted-foreground">—</TableCell>
+              </TableRow>
+            )}
+          </TableBody>
+        </Table>
+        {unit.statusReason && (
+          <div className="text-xs text-status-warn mt-1">
+            {unit.statusReason}
+          </div>
+        )}
+        <Button
+          variant="outline"
+          size="sm"
+          className="w-full mt-2 h-7 text-xs"
+          onClick={() => onUnitClick(unit.unitId)}
+        >
+          <Eye className="mr-1 h-3 w-3" />
+          查看详情
+        </Button>
+      </CardContent>
+    </Card>
+  );
+};
+
 export const UnitMatrix = ({ units, onUnitClick }: UnitMatrixProps) => {
   return (
     <Card className="border border-border">
@@ -52,68 +141,7 @@ export const UnitMatrix = ({ units, onUnitClick }: UnitMatrixProps) => {
       <CardContent className="p-0">
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 p-6">
           {units.map((unit) => (
-            <Card
-              key={unit.unitId}
-              className="border border-border overflow-hidden hover:shadow-sm transition-shadow"
-            >
-              <CardHeader className="p-4 pb-2 flex flex-row items-center justify-between">
-                <CardTitle className="text-sm font-semibold">
-                  {unit.unitName}
-                </CardTitle>
-                <Badge
-                  variant="default"
-                  className={getStatusColor(unit.status)}
-                >
-                  {getStatusLabel(unit.status)}
-                </Badge>
-              </CardHeader>
-              <CardContent className="p-4 pt-0">
-                {unit.spuList.length > 0 ? (
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead className="text-xs">SPU</TableHead>
-                        <TableHead className="text-xs text-right">报工</TableHead>
-                        <TableHead className="text-xs text-right">出勤</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {unit.spuList.slice(0, 3).map((spu, index) => (
-                        <TableRow key={index}>
-                          <TableCell className="text-xs py-1">
-                            {spu.spuName}
-                          </TableCell>
-                          <TableCell className="text-xs text-right py-1">
-                            {spu.reportQuantity}
-                          </TableCell>
-                          <TableCell className="text-xs text-right py-1">
-                            {spu.attendanceCount}
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                ) : (
-                  <div className="text-sm text-muted-foreground py-4 text-center">
-                    暂无生产数据
-                  </div>
-                )}
-                {unit.statusReason && (
-                  <div className="text-xs text-status-warn mt-2">
-                    {unit.statusReason}
-                  </div>
-                )}
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="w-full mt-3"
-                  onClick={() => onUnitClick(unit.unitId)}
-                >
-                  <Eye className="mr-1 h-3 w-3" />
-                  查看详情
-                </Button>
-              </CardContent>
-            </Card>
+            <UnitCard key={unit.unitId} unit={unit} onUnitClick={onUnitClick} />
           ))}
         </div>
       </CardContent>

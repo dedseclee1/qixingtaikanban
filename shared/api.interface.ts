@@ -98,12 +98,20 @@ export interface UploadValidateResponse {
   validationErrors?: Array<{ row: number; message: string }>;
 }
 
+export interface CumulativeStats {
+  totalCount: number;
+  successCount: number;
+  failedCount: number;
+  ambiguityCount: number;
+}
+
 export interface UploadConfirmRequest {
   importRecordId: string;
   type: ImportType;
   rows: Record<string, unknown>[];
   isLastBatch?: boolean;
   batchIndex?: number;
+  cumulativeStats?: CumulativeStats;
 }
 
 export interface UploadConfirmResponse {
