@@ -182,6 +182,67 @@ function parseAttendanceCount(value: unknown): number {
   return count;
 }
 
+function formatBusinessDate(date: Date): string {
+  const year = date.getUTCFullYear();
+  const month = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(date.getUTCDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function parseBusinessDate(value: unknown): string | null {
+  if (value === null || value === undefined || value === '') return null;
+
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) {
+      throw new BadRequestException('业务日期格式无效');
+    }
+    return formatBusinessDate(value);
+  }
+
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      throw new BadRequestException('业务日期格式无效');
+    }
+    const timestamp = Math.round((value - 25569) * 86400 * 1000);
+    return formatBusinessDate(new Date(timestamp));
+  }
+
+  const raw = String(value).trim();
+  if (!raw) return null;
+
+  const compactMatch = raw.match(/^(\d{4})(\d{2})(\d{2})$/);
+  if (compactMatch) {
+    return `${compactMatch[1]}-${compactMatch[2]}-${compactMatch[3]}`;
+  }
+
+  const normalized = raw
+    .replace(/[年月.\/]/g, '-')
+    .replace(/日/g, '')
+    .replace(/\s+.*/, '');
+  const dateMatch = normalized.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (dateMatch) {
+    const year = Number(dateMatch[1]);
+    const month = Number(dateMatch[2]);
+    const day = Number(dateMatch[3]);
+    const date = new Date(Date.UTC(year, month - 1, day));
+    if (
+      date.getUTCFullYear() !== year ||
+      date.getUTCMonth() !== month - 1 ||
+      date.getUTCDate() !== day
+    ) {
+      throw new BadRequestException(`业务日期格式无效，当前值: ${raw}`);
+    }
+    return formatBusinessDate(date);
+  }
+
+  const parsed = new Date(raw);
+  if (!Number.isNaN(parsed.getTime())) {
+    return formatBusinessDate(parsed);
+  }
+
+  throw new BadRequestException(`业务日期格式无效，当前值: ${raw}`);
+}
+
 function getAttendanceCountFromExtraData(extraData: unknown): number {
   if (!extraData || typeof extraData !== 'object') return 0;
 
@@ -508,7 +569,13 @@ export class DataService {
           // 进行归一化处理
           const normalizedUnit = this.normalizeAttendanceUnit(rawUnit);
           const attendanceCount = parseAttendanceCount(row.attendance_count);
-          const businessDate = (row.business_date as string) || null;
+          const businessDate = parseBusinessDate(row.business_date);
+          if (!businessDate) {
+            throw new BadRequestException('业务日期不能为空');
+          }
+          if (!normalizedUnit) {
+            throw new BadRequestException(`实际加工单元必须是固定生产单元之一，当前值: ${rawUnit ?? ''}`);
+          }
 
           return {
             importBatchId: importRecordId,
@@ -533,7 +600,12 @@ export class DataService {
         batchSuccessCount = attendanceRows.length;
         totalStats.successCount += attendanceRows.length;
       } catch (err) {
-        this.logger.error(`出勤批量导入失败: ${String(err)}`);
+        this.logger.error(
+          `出勤批量导入失败: ${err instanceof Error ? err.stack : String(err)}`
+        );
+        if (err instanceof BadRequestException) {
+          throw err;
+        }
         batchFailedCount = rows.length;
         totalStats.failedCount += rows.length;
       }
@@ -1161,7 +1233,9 @@ export class DataService {
           });
       } else if (coverMode === 'date') {
         // 从当前批次 rows 中提取日期范围
-        const dates = [...new Set(rows.map(r => r.business_date).filter(Boolean))] as string[];
+        const dates = [...new Set(rows
+          .map(r => parseBusinessDate(r.business_date))
+          .filter(Boolean))] as string[];
         
         if (dates.length > 0) {
           this.logger.log(`出勤 date 模式：清理日期 ${dates.join(',')} 的出勤数据`);
