@@ -40,6 +40,7 @@ export interface OverviewUnit {
   unitId: string;
   unitName: string;
   status: UnitStatus;
+  attendanceCount: number;
   spuList: UnitSpuItem[];
   statusReason?: string;
 }

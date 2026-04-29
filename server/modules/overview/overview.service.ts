@@ -280,6 +280,7 @@ export class OverviewService {
         unitId: unit,
         unitName: unit as ProductionUnitName,
         status,
+        attendanceCount: summary?.attendanceCount ?? 0,
         spuList,
         statusReason,
       });
