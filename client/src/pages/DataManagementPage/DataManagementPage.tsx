@@ -63,7 +63,7 @@ import type {
 const IMPORT_TYPES = [
   { key: 'bom', label: 'BOM数据', description: '导入产品BOM结构数据' },
   { key: 'report', label: '报工数据', description: '导入生产报工记录' },
-  { key: 'attendance', label: '出勤数据', description: '导入员工出勤记录' },
+  { key: 'attendance', label: '出勤数据', description: '导入每日单元出勤人数' },
 ] as const;
 
 const BOM_HEADER_MAP: Record<string, string> = {
@@ -172,11 +172,15 @@ const REPORT_HEADER_MAP: Record<string, string> = {
 const ATTENDANCE_HEADER_MAP: Record<string, string> = {
   // 中文表头映射（与系统下载模板一致的主表头）
   '业务日期': 'business_date',
+  '出勤人数': 'attendance_count',
+  '员工人数': 'attendance_count',
+  '实际加工单元': 'actual_attend_unit',
+  // 向后兼容旧模板和历史模板（别名映射）
+  '实际出勤单元': 'actual_attend_unit',
   '班次': 'shift',
   '员工工号': 'employee_no',
   '员工姓名': 'employee_name',
   '归属单元': 'belong_unit',
-  '实际出勤单元': 'actual_attend_unit',
   '实际出勤SPU': 'actual_attend_spu',
   '计入出勤': 'is_counted',
   '上班打卡时间': 'on_duty_time',
@@ -184,7 +188,6 @@ const ATTENDANCE_HEADER_MAP: Record<string, string> = {
   '出勤状态': 'attendance_status',
   '班组': 'team',
   '备注': 'remark',
-  // 向后兼容旧模板和历史模板（别名映射）
   '所属单元': 'belong_unit',           // 别名：归属单元/所属单元
   '是否计入': 'is_counted',            // 别名：计入出勤/是否计入
   '是否计入出勤': 'is_counted',        // 别名：计入出勤/是否计入出勤
@@ -192,6 +195,7 @@ const ATTENDANCE_HEADER_MAP: Record<string, string> = {
   '下班时间': 'off_duty_time',         // 别名：下班打卡时间/下班时间
   // 英文表头映射（兼容旧模板）
   'business_date': 'business_date',
+  'attendance_count': 'attendance_count',
   'shift': 'shift',
   'employee_no': 'employee_no',
   'employee_name': 'employee_name',
@@ -285,7 +289,7 @@ const DataManagementPage = () => {
   };
 
   // 出勤导入必填字段
-  const ATTENDANCE_REQUIRED_FIELDS = ['business_date', 'employee_no', 'actual_attend_unit', 'is_counted'];
+  const ATTENDANCE_REQUIRED_FIELDS = ['business_date', 'attendance_count', 'actual_attend_unit'];
 
   const parseExcel = (file: File) => {
     const reader = new FileReader();
@@ -316,9 +320,8 @@ const DataManagementPage = () => {
           if (missingFields.length > 0) {
             const fieldNameMap: Record<string, string> = {
               business_date: '业务日期',
-              employee_no: '员工工号',
-              actual_attend_unit: '实际出勤单元',
-              is_counted: '计入出勤(或是否计入)',
+              attendance_count: '出勤人数',
+              actual_attend_unit: '实际加工单元',
             };
             toast.error(`表头识别失败：缺少必填字段 "${missingFields.map(f => fieldNameMap[f]).join('", "')}"，请使用系统下载的模板或检查表头名称`, {
               duration: 5000,

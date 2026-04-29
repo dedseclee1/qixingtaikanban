@@ -129,11 +129,15 @@ const REPORT_HEADER_MAP: Record<string, string> = {
 const ATTENDANCE_HEADER_MAP: Record<string, string> = {
   // 中文表头映射（与模板一致的主表头）
   '业务日期': 'business_date',
+  '出勤人数': 'attendance_count',
+  '员工人数': 'attendance_count',
+  '实际加工单元': 'actual_attend_unit',
+  // 向后兼容旧模板（别名映射）
+  '实际出勤单元': 'actual_attend_unit',
   '班次': 'shift',
   '员工工号': 'employee_no',
   '员工姓名': 'employee_name',
   '归属单元': 'belong_unit',
-  '实际出勤单元': 'actual_attend_unit',
   '实际出勤SPU': 'actual_attend_spu',
   '计入出勤': 'is_counted',
   '上班打卡时间': 'on_duty_time',
@@ -141,7 +145,6 @@ const ATTENDANCE_HEADER_MAP: Record<string, string> = {
   '出勤状态': 'attendance_status',
   '班组': 'team',
   '备注': 'remark',
-  // 向后兼容旧模板（别名映射）
   '工号': 'employee_no',
   '姓名': 'employee_name',
   '所属单元': 'belong_unit',           // 别名：归属单元/所属单元
@@ -151,6 +154,7 @@ const ATTENDANCE_HEADER_MAP: Record<string, string> = {
   '下班时间': 'off_duty_time',         // 别名：下班打卡时间/下班时间
   // 英文表头映射（兼容旧模板）
   'business_date': 'business_date',
+  'attendance_count': 'attendance_count',
   'shift': 'shift',
   'employee_no': 'employee_no',
   'employee_name': 'employee_name',
@@ -165,86 +169,34 @@ const ATTENDANCE_HEADER_MAP: Record<string, string> = {
   'remark': 'remark',
 };
 
+function parseAttendanceCount(value: unknown): number {
+  if (value === null || value === undefined || value === '') {
+    throw new BadRequestException('出勤人数不能为空');
+  }
+
+  const count = Number(String(value).trim());
+  if (!Number.isFinite(count) || count < 0) {
+    throw new BadRequestException(`出勤人数必须是非负数字，当前值: ${String(value)}`);
+  }
+
+  return count;
+}
+
+function getAttendanceCountFromExtraData(extraData: unknown): number {
+  if (!extraData || typeof extraData !== 'object') return 0;
+
+  const rawCount = (extraData as Record<string, unknown>).attendance_count;
+  if (rawCount === null || rawCount === undefined || rawCount === '') return 0;
+
+  const count = Number(String(rawCount).trim());
+  return Number.isFinite(count) && count > 0 ? count : 0;
+}
+
 const HEADER_MAPS: Record<ImportType, Record<string, string>> = {
   bom: BOM_HEADER_MAP,
   report: REPORT_HEADER_MAP,
   attendance: ATTENDANCE_HEADER_MAP,
 };
-
-/**
- * 解析布尔值（支持多种常见格式）
- * 识别为 true: '是', '计入', '计入出勤', 'true', 'TRUE', '1', 1, true, 'y', 'yes', '√'
- * 识别为 false: '否', '不计入', 'false', 'FALSE', '0', 0, false, null, undefined, '', 'n', 'no'
- */
-function parseBooleanLike(value: unknown): boolean {
-  if (value === null || value === undefined) return false;
-  if (typeof value === 'boolean') return value;
-  if (typeof value === 'number') return value === 1;
-  if (typeof value === 'string') {
-    const normalized = value.trim().toLowerCase();
-    return ['是', '计入', '计入出勤', 'true', '1', 'y', 'yes', '√', '✓', '✔'].includes(normalized);
-  }
-  return false;
-}
-
-/**
- * 检测出勤数据是否存在列错位
- * 错位特征：is_counted 列出现出勤状态值，on_duty_time 列出现布尔值
- */
-function detectAttendanceColumnMisalignment(rows: Record<string, unknown>[]): { isMisaligned: boolean; correctedCount: number } {
-  if (rows.length === 0) return { isMisaligned: false, correctedCount: 0 };
-
-  // 出勤状态值列表
-  const attendanceStatusValues = ['出勤', '缺勤', '请假', '迟到', '早退', '旷工'];
-  // 布尔值列表
-  const booleanLikeValues = ['是', '否', '计入', '不计入', 'true', 'false', '1', '0'];
-
-  let misalignedCount = 0;
-
-  for (const row of rows) {
-    const isCountedVal = String(row.is_counted || '').trim();
-    const onDutyTimeVal = String(row.on_duty_time || '').trim();
-
-    // 检测错位特征
-    const isCountedLooksLikeStatus = attendanceStatusValues.some(v => isCountedVal.includes(v));
-    const onDutyTimeLooksLikeBoolean = booleanLikeValues.some(v => onDutyTimeVal.toLowerCase() === v.toLowerCase());
-
-    if (isCountedLooksLikeStatus && onDutyTimeLooksLikeBoolean) {
-      misalignedCount++;
-    }
-  }
-
-  // 如果超过30%的数据出现错位特征，认为是列错位
-  const isMisaligned = misalignedCount > 0 && (misalignedCount / rows.length) > 0.3;
-
-  return { isMisaligned, correctedCount: isMisaligned ? misalignedCount : 0 };
-}
-
-/**
- * 修正列错位的出勤数据
- * 错位时：
- * - attendance_status = is_counted (原值)
- * - is_counted = on_duty_time (原值)
- * - on_duty_time = off_duty_time (原值)
- * - off_duty_time = attendance_status (原值)
- */
-function correctAttendanceColumnMisalignment(row: Record<string, unknown>): Record<string, unknown> {
-  const corrected = { ...row };
-
-  // 保存原始值
-  const originalIsCounted = row.is_counted;
-  const originalOnDutyTime = row.on_duty_time;
-  const originalOffDutyTime = row.off_duty_time;
-  const originalAttendanceStatus = row.attendance_status;
-
-  // 修正错位
-  corrected.attendance_status = originalIsCounted;
-  corrected.is_counted = originalOnDutyTime;
-  corrected.on_duty_time = originalOffDutyTime;
-  corrected.off_duty_time = originalAttendanceStatus;
-
-  return corrected;
-}
 
 @Injectable()
 export class DataService {
@@ -316,21 +268,11 @@ export class DataService {
       '周转箱记录号',
     ];
 
-    // 定义出勤模板字段顺序（与源文件一致）
+    // 定义出勤模板字段顺序：计划员按日期和加工单元录入汇总人数
     const ATTENDANCE_TEMPLATE_HEADERS = [
       '业务日期',
-      '班次',
-      '员工工号',
-      '员工姓名',
-      '归属单元',
-      '实际出勤单元',
-      '实际出勤SPU',
-      '出勤状态',
-      '计入出勤',
-      '上班打卡时间',
-      '下班打卡时间',
-      '班组',
-      '备注',
+      '出勤人数',
+      '实际加工单元',
     ];
 
     let headers: string[];
@@ -560,54 +502,24 @@ export class DataService {
       }
     } else if (type === 'attendance') {
       try {
-        // 检测列错位
-        const { isMisaligned, correctedCount } = detectAttendanceColumnMisalignment(rows);
-        if (isMisaligned) {
-          this.logger.warn(`检测到出勤文件列顺序错位，将自动修正 ${correctedCount} 条记录`);
-        }
-
         const attendanceRows = rows.map((row) => {
-          // 如果需要修正列错位
-          const correctedRow = isMisaligned ? correctAttendanceColumnMisalignment(row) : row;
-
-          // 先取 actual_attend_unit，若为空再取 belong_unit
-          const rawUnit = (correctedRow.actual_attend_unit as string) || (correctedRow.belong_unit as string) || null;
+          // 先取 actual_attend_unit，若为空再取 belong_unit，用于兼容旧表头别名
+          const rawUnit = (row.actual_attend_unit as string) || (row.belong_unit as string) || null;
           // 进行归一化处理
           const normalizedUnit = this.normalizeAttendanceUnit(rawUnit);
-
-          // 将时间字符串转换为 Date 对象
-          const parseTimeString = (timeStr: unknown, businessDate: string | null): Date | null => {
-            if (!timeStr || !businessDate) return null;
-            const time = String(timeStr).trim();
-            if (!time) return null;
-            // 支持格式：08:00, 8:00, 08:00:00
-            const match = time.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
-            if (!match) return null;
-            const hours = parseInt(match[1], 10);
-            const minutes = parseInt(match[2], 10);
-            const seconds = match[3] ? parseInt(match[3], 10) : 0;
-            const date = new Date(businessDate);
-            date.setHours(hours, minutes, seconds, 0);
-            return date;
-          };
-
-          const businessDate = (correctedRow.business_date as string) || null;
+          const attendanceCount = parseAttendanceCount(row.attendance_count);
+          const businessDate = (row.business_date as string) || null;
 
           return {
             importBatchId: importRecordId,
             businessDate,
-            shift: (correctedRow.shift as string) || null,
-            employeeNo: (correctedRow.employee_no as string) || null,
-            employeeName: (correctedRow.employee_name as string) || null,
-            belongUnit: (correctedRow.belong_unit as string) || null,
-            actualAttendUnit: (correctedRow.actual_attend_unit as string) || null,
-            actualAttendSpu: (correctedRow.actual_attend_spu as string) || null,
-            attendanceStatus: (correctedRow.attendance_status as string) || null,
-            isCounted: parseBooleanLike(correctedRow.is_counted),
-            onDutyTime: parseTimeString(correctedRow.on_duty_time, businessDate),
-            offDutyTime: parseTimeString(correctedRow.off_duty_time, businessDate),
+            actualAttendUnit: rawUnit,
+            isCounted: attendanceCount > 0,
             normalizedUnit,
-            extraData: correctedRow,
+            extraData: {
+              ...row,
+              attendance_count: attendanceCount,
+            },
           };
         });
 
@@ -836,85 +748,29 @@ export class DataService {
       .select({
         businessDate: rawAttendance.businessDate,
         normalizedUnit: rawAttendance.normalizedUnit,
-        actualAttendSpu: rawAttendance.actualAttendSpu,
-        isCounted: rawAttendance.isCounted,
-        employeeNo: rawAttendance.employeeNo,
+        extraData: rawAttendance.extraData,
       })
       .from(rawAttendance)
       .where(eq(rawAttendance.importBatchId, importBatchId));
 
     if (records.length === 0) return;
 
-    // 存储单元级和 SPU 级出勤员工（按 SPU 分别统计）
-    const unitDataMap = new Map<
-      string,
-      { employees: Set<string>; spuEmployeeMap: Map<string, Set<string>> }
-    >();
+    const unitDataMap = new Map<string, number>();
 
     for (const record of records) {
-      if (!record.isCounted || !record.businessDate) continue;
-
       // normalizedUnit 已经是归一化后的固定生产单元值，直接使用
       const unit = record.normalizedUnit;
-      if (!unit) continue;
+      if (!record.businessDate || !unit) continue;
 
       const dateStr = record.businessDate;
       const key = `${dateStr}|${unit}`;
-      const existing = unitDataMap.get(key);
-
-      if (existing) {
-        if (record.employeeNo) existing.employees.add(record.employeeNo);
-        if (record.actualAttendSpu && record.employeeNo) {
-          const spuEmployees = existing.spuEmployeeMap.get(record.actualAttendSpu);
-          if (spuEmployees) {
-            spuEmployees.add(record.employeeNo);
-          } else {
-            existing.spuEmployeeMap.set(record.actualAttendSpu, new Set([record.employeeNo]));
-          }
-        }
-      } else {
-        const spuEmployeeMap = new Map<string, Set<string>>();
-        if (record.actualAttendSpu && record.employeeNo) {
-          spuEmployeeMap.set(record.actualAttendSpu, new Set([record.employeeNo]));
-        }
-        unitDataMap.set(key, {
-          employees: record.employeeNo ? new Set([record.employeeNo]) : new Set(),
-          spuEmployeeMap,
-        });
-      }
+      const attendanceCount = getAttendanceCountFromExtraData(record.extraData);
+      unitDataMap.set(key, (unitDataMap.get(key) ?? 0) + attendanceCount);
     }
 
-    // 批量查询所有涉及的 SPU 名称
-    const allSpus = new Set<string>();
-    for (const data of unitDataMap.values()) {
-      for (const spu of data.spuEmployeeMap.keys()) {
-        allSpus.add(spu);
-      }
-    }
-
-    const spuNameMap = new Map<string, string>();
-    if (allSpus.size > 0) {
-      const spuNames = await this.db
-        .select({ spu: bomMapping.spu, spuName: bomMapping.spuName })
-        .from(bomMapping)
-        .where(inArray(bomMapping.spu, [...allSpus]));
-      for (const item of spuNames) {
-        if (item.spu) spuNameMap.set(item.spu, item.spuName || item.spu);
-      }
-    }
-
-    for (const [key, data] of unitDataMap) {
+    for (const [key, attendanceCount] of unitDataMap) {
       const [dateStr, unit] = key.split('|');
-      const attendanceCount = data.employees.size;
-
-      // 写入单元级汇总（所有员工合计）
       await this.upsertUnitSummary(dateStr, unit, null, null, 0, attendanceCount);
-
-      // 写入 SPU 级汇总（每个 SPU 各自的出勤人数）
-      for (const [spu, spuEmployees] of data.spuEmployeeMap) {
-        const spuName = spuNameMap.get(spu) || spu;
-        await this.upsertUnitSummary(dateStr, unit, spu, spuName, 0, spuEmployees.size);
-      }
     }
 
     this.logger.log(`出勤汇总完成: ${unitDataMap.size} 条汇总记录`);
@@ -1369,9 +1225,7 @@ export class DataService {
       .select({
         businessDate: rawAttendance.businessDate,
         normalizedUnit: rawAttendance.normalizedUnit,
-        actualAttendSpu: rawAttendance.actualAttendSpu,
-        isCounted: rawAttendance.isCounted,
-        employeeNo: rawAttendance.employeeNo,
+        extraData: rawAttendance.extraData,
       })
       .from(rawAttendance)
       .where(inArray(rawAttendance.businessDate, dates));
@@ -1381,76 +1235,22 @@ export class DataService {
       return;
     }
 
-    // 存储单元级和 SPU 级出勤员工
-    const unitDataMap = new Map<
-      string,
-      { employees: Set<string>; spuEmployeeMap: Map<string, Set<string>> }
-    >();
+    const unitDataMap = new Map<string, number>();
 
     for (const record of records) {
-      if (!record.isCounted || !record.businessDate) continue;
-
       const unit = this.mapAttendanceUnitToUnit(record.normalizedUnit);
-      if (!unit) continue;
+      if (!record.businessDate || !unit) continue;
 
       const dateStr = record.businessDate;
       const key = `${dateStr}|${unit}`;
-      const existing = unitDataMap.get(key);
-
-      if (existing) {
-        if (record.employeeNo) existing.employees.add(record.employeeNo);
-        if (record.actualAttendSpu && record.employeeNo) {
-          const spuEmployees = existing.spuEmployeeMap.get(record.actualAttendSpu);
-          if (spuEmployees) {
-            spuEmployees.add(record.employeeNo);
-          } else {
-            existing.spuEmployeeMap.set(record.actualAttendSpu, new Set([record.employeeNo]));
-          }
-        }
-      } else {
-        const spuEmployeeMap = new Map<string, Set<string>>();
-        if (record.actualAttendSpu && record.employeeNo) {
-          spuEmployeeMap.set(record.actualAttendSpu, new Set([record.employeeNo]));
-        }
-        unitDataMap.set(key, {
-          employees: record.employeeNo ? new Set([record.employeeNo]) : new Set(),
-          spuEmployeeMap,
-        });
-      }
-    }
-
-    // 批量查询所有涉及的 SPU 名称
-    const allSpus = new Set<string>();
-    for (const data of unitDataMap.values()) {
-      for (const spu of data.spuEmployeeMap.keys()) {
-        allSpus.add(spu);
-      }
-    }
-
-    const spuNameMap = new Map<string, string>();
-    if (allSpus.size > 0) {
-      const spuNames = await this.db
-        .select({ spu: bomMapping.spu, spuName: bomMapping.spuName })
-        .from(bomMapping)
-        .where(inArray(bomMapping.spu, [...allSpus]));
-      for (const item of spuNames) {
-        if (item.spu) spuNameMap.set(item.spu, item.spuName || item.spu);
-      }
+      const attendanceCount = getAttendanceCountFromExtraData(record.extraData);
+      unitDataMap.set(key, (unitDataMap.get(key) ?? 0) + attendanceCount);
     }
 
     // 重新写入汇总数据（attendanceCount）
-    for (const [key, data] of unitDataMap) {
+    for (const [key, attendanceCount] of unitDataMap) {
       const [dateStr, unit] = key.split('|');
-      const attendanceCount = data.employees.size;
-
-      // 写入单元级汇总
       await this.upsertUnitSummary(dateStr, unit, null, null, 0, attendanceCount);
-
-      // 写入 SPU 级汇总
-      for (const [spu, spuEmployees] of data.spuEmployeeMap) {
-        const spuName = spuNameMap.get(spu) || spu;
-        await this.upsertUnitSummary(dateStr, unit, spu, spuName, 0, spuEmployees.size);
-      }
     }
 
     this.logger.log(`出勤数据重新汇总完成: ${unitDataMap.size} 条记录`);
@@ -1619,77 +1419,27 @@ export class DataService {
         .select({
           businessDate: rawAttendance.businessDate,
           normalizedUnit: rawAttendance.normalizedUnit,
-          actualAttendSpu: rawAttendance.actualAttendSpu,
-          isCounted: rawAttendance.isCounted,
-          employeeNo: rawAttendance.employeeNo,
+          extraData: rawAttendance.extraData,
         })
         .from(rawAttendance);
 
-      const attendanceDataMap = new Map<
-        string,
-        { employees: Set<string>; spuEmployeeMap: Map<string, Set<string>> }
-      >();
+      const attendanceDataMap = new Map<string, number>();
 
       for (const record of attendanceRecords) {
-        if (!record.isCounted || !record.businessDate) continue;
         const unit = this.mapAttendanceUnitToUnit(record.normalizedUnit);
-        if (!unit) continue;
+        if (!record.businessDate || !unit) continue;
 
         const key = `${record.businessDate}|${unit}`;
-        const existing = attendanceDataMap.get(key);
-
-        if (existing) {
-          if (record.employeeNo) existing.employees.add(record.employeeNo);
-          if (record.actualAttendSpu && record.employeeNo) {
-            const spuEmployees = existing.spuEmployeeMap.get(record.actualAttendSpu);
-            if (spuEmployees) {
-              spuEmployees.add(record.employeeNo);
-            } else {
-              existing.spuEmployeeMap.set(record.actualAttendSpu, new Set([record.employeeNo]));
-            }
-          }
-        } else {
-          const spuEmployeeMap = new Map<string, Set<string>>();
-          if (record.actualAttendSpu && record.employeeNo) {
-            spuEmployeeMap.set(record.actualAttendSpu, new Set([record.employeeNo]));
-          }
-          attendanceDataMap.set(key, {
-            employees: record.employeeNo ? new Set([record.employeeNo]) : new Set(),
-            spuEmployeeMap,
-          });
-        }
-      }
-
-      // 查询 SPU 名称
-      const allSpus = new Set<string>();
-      for (const data of attendanceDataMap.values()) {
-        for (const spu of data.spuEmployeeMap.keys()) {
-          allSpus.add(spu);
-        }
-      }
-      const spuNameMap = new Map<string, string>();
-      if (allSpus.size > 0) {
-        const spuNames = await this.db
-          .select({ spu: bomMapping.spu, spuName: bomMapping.spuName })
-          .from(bomMapping)
-          .where(inArray(bomMapping.spu, [...allSpus]));
-        for (const item of spuNames) {
-          if (item.spu) spuNameMap.set(item.spu, item.spuName || item.spu);
-        }
+        const attendanceCount = getAttendanceCountFromExtraData(record.extraData);
+        attendanceDataMap.set(key, (attendanceDataMap.get(key) ?? 0) + attendanceCount);
       }
 
       // 写入出勤汇总
       let attendanceSummaryCount = 0;
-      for (const [key, data] of attendanceDataMap) {
+      for (const [key, attendanceCount] of attendanceDataMap) {
         const [dateStr, unit] = key.split('|');
-        const attendanceCount = data.employees.size;
         await this.upsertUnitSummary(dateStr, unit, null, null, 0, attendanceCount);
         attendanceSummaryCount++;
-        for (const [spu, spuEmployees] of data.spuEmployeeMap) {
-          const spuName = spuNameMap.get(spu) || spu;
-          await this.upsertUnitSummary(dateStr, unit, spu, spuName, 0, spuEmployees.size);
-          attendanceSummaryCount++;
-        }
       }
       this.logger.log(`出勤汇总完成: ${attendanceSummaryCount} 条记录`);
 
